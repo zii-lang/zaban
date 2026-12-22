@@ -3,131 +3,81 @@
 #include <Z/Zaban/Langs/ZLang/Parser.hpp>
 
 namespace Z::Zaban::Langs::ZLang {
-    AST::Atomic<ZOffsetType> ZParser::parse_literal_atomic() const {
-        auto token       = this->m_stream.peek();
-        auto start_token = token;
+    using Literal     = AST::Atomics::Literal<ZOffsetType>;
+    using LiteralKind = AST::Atomics::LiteralKind;
 
-        if (token == nullptr) {
-            // TODO: report unexpected eof.
-            return nullptr;
-        }
+    /// Every literal that is a single token.
+    ZAtomic ZParser::parse_literal_atomic() {
+        const auto begin   = this->here().begin;
+        const auto literal = this->kind();
 
-        AST::Atomics::Literal<ZOffsetType> literal;
-
-        switch (token->kind) {
+        switch (literal) {
             case ZTokenKind::Null:
-                this->m_stream.advance();
-                literal = AST::Atomics::Literal<ZOffsetType>(
-                    AST::Atomics::LiteralKind::Null, std::monostate{});
-                literal.set_location(token->range);
-                break;
+                this->take();
+                return this->make<Literal>(begin, LiteralKind::Null);
             case ZTokenKind::True:
-                this->m_stream.advance();
-                literal = AST::Atomics::Literal<ZOffsetType>(
-                    AST::Atomics::LiteralKind::Boolean, true);
-                literal.set_location(token->range);
-                break;
             case ZTokenKind::False:
-                this->m_stream.advance();
-                literal = AST::Atomics::Literal<ZOffsetType>(
-                    AST::Atomics::LiteralKind::Boolean, false);
-                literal.set_location(token->range);
-                break;
+                this->take();
+                return this->make<Literal>(begin, LiteralKind::Boolean,
+                                           literal == ZTokenKind::True);
             case ZTokenKind::Numeric:
-                this->m_stream.advance();
-                literal = AST::Atomics::Literal<ZOffsetType>(
-                    AST::Atomics::LiteralKind::Numeric);
-                literal.set_location(token->range);
-                break;
+                this->take();
+                return this->make<Literal>(begin, LiteralKind::Numeric);
             case ZTokenKind::String:
-                this->m_stream.advance();
-                literal = AST::Atomics::Literal<ZOffsetType>(
-                    AST::Atomics::LiteralKind::String);
-                literal.set_location(token->range);
-                break;
-            case ZTokenKind::LBrak: {
-                std::vector<AST::Expression<ZOffsetType>> elements{};
-                this->m_stream.advance();
-                token = this->m_stream.peek();
-
-                while (!this->m_stream.end() &&
-                       token->kind != ZTokenKind::RBrak) {
-                    AST::Expression<ZOffsetType> element =
-                        this->parse_expression();
-                    if (element == nullptr) {
-                        // TODO: Report Error, invalid syntax expecting
-                        // expression in array.
-                        break;
-                    }
-                    elements.emplace_back(element);
-
-                    token = this->m_stream.peek();
-                    if (token == nullptr) {
-                        // TODO: report error.
-                        return nullptr;
-                    }
-
-                    if (token->kind == ZTokenKind::Comma) {
-                        this->m_stream.advance();
-                        token = this->m_stream.peek();
-                        continue;
-                    } else if (token->kind != ZTokenKind::RBrak) {
-                        // TODO: Report error.
-                        break;
-                    } else {
-                        // this case can only be token->kind == RBrak so we
-                        // consume it.
-                        this->m_stream.advance();
-                    }
-                    literal = AST::Atomics::Literal<ZOffsetType>(
-                        AST::Atomics::LiteralKind::Array, std::move(elements));
-                    literal.set_location(OffsetRange<ZOffsetType>(
-                        start_token->range.begin, token->range.end));
-                }
-
-                if (literal.get_kind() == AST::Atomics::LiteralKind::Null) {
-                    // TODO: report error cause probably we got end-of-steam and
-                    // didn't set literal.
-                    return nullptr;
-                }
-            } break;
-            case ZTokenKind::LBrace: {
-                this->m_stream.advance();  // consume {
-
-                while (true) {
-                    token = this->m_stream.peek();
-                    if (token == nullptr) {
-                        // TODO: report error.
-                        return nullptr;
-                    }
-
-                    if (token->kind == ZTokenKind::RBrace) {
-                        break;
-                    }
-                }
-                return nullptr;
-            }
+                this->take();
+                return this->make<Literal>(begin, LiteralKind::String);
+            case ZTokenKind::Char:
+                this->take();
+                return this->make<Literal>(begin, LiteralKind::Char);
             default:
-                return nullptr;
+                return this->fail(
+                    ZParserDiagnosticKind::ErrorExpectedExpression,
+                    "Expected a literal.");
         }
-
-        return literal.as_ptr();
     }
 
-    AST::Atomic<ZOffsetType> ZParser::parse_identifier_atomic() const {
-        auto token = this->m_stream.peek();
-        if (token == nullptr) {
-            // TODO: report error.
+    ZAtomic ZParser::parse_array_literal(bool* trailing_comma) {
+        const auto begin = this->here().begin;
+        this->take();  // consume '['
+
+        std::vector<ZExpression> elements;
+        if (!this->parse_list(
+                ZTokenKind::RBrak, {true, true},
+                "Expected ',' or ']' in the array.",
+                [&] {
+                    auto element = this->parse_expression();
+                    if (element == nullptr) return false;
+                    elements.push_back(std::move(element));
+                    return true;
+                },
+                trailing_comma)) {
             return nullptr;
         }
 
-        if (token->kind == ZTokenKind::Identifier) {
-            this->m_stream.advance();
-            auto id_node = AST::Atomics::Identifier<ZOffsetType>();
-            id_node.set_location(token->range);
-            return id_node.as_ptr();
+        return this->make<Literal>(begin, LiteralKind::Array,
+                                   std::move(elements));
+    }
+
+    ZAtomic ZParser::parse_identifier_atomic(std::string_view reason) {
+        const auto begin = this->here().begin;
+        if (!this->accept(ZTokenKind::Identifier)) {
+            return this->fail(ZParserDiagnosticKind::ErrorExpectedIdentifier,
+                              reason);
+        }
+        return this->make<AST::Atomics::Identifier<ZOffsetType>>(begin);
+    }
+
+    std::optional<std::vector<ZAtomic>> ZParser::parse_path_tail(
+        ZAtomic first) {
+        std::vector<ZAtomic> path{std::move(first)};
+
+        while (this->accept(ZTokenKind::ColonColon)) {
+            auto segment =
+                this->parse_identifier_atomic("Expected a name after '::'.");
+            if (segment == nullptr) return std::nullopt;
+            path.push_back(std::move(segment));
         }
 
-        return nullptr;
+        return path;
     }
 }  // namespace Z::Zaban::Langs::ZLang

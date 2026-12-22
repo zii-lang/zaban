@@ -26,7 +26,12 @@ namespace Z::Zaban::AST::Expressions {
          */
         template<typename T>
         std::shared_ptr<T> get() const {
-            return std::static_pointer_cast<T>(this->value);
+            return std::static_pointer_cast<T>(this->m_value);
+        }
+
+        /** @brief Returns the wrapped atomic value. */
+        Atomic<OffsetType> get_value() const {
+            return this->m_value;
         }
 
         Expression<OffsetType> get_ptr() {

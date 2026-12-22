@@ -7,242 +7,148 @@
 #include <Z/Zaban/Langs/ZLang/Parser.hpp>
 
 namespace Z::Zaban::Langs::ZLang {
-    AST::Statement<ZOffsetType> ZParser::parse_return_statement() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::Return) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_location = token->range.begin;
-        this->m_stream.advance();  // consume 'return'
+    using FlowKind      = AST::Statements::FlowKind;
+    using FlowStatement = AST::Statements::FlowStatement<ZOffsetType>;
 
-        if (this->m_stream.match(ZTokenKind::Semicolon)) {
-            AST::Statements::FlowStatement<ZOffsetType> return_statement(
-                AST::Statements::FlowKind::Return);
-            return_statement.set_location(OffsetRange<ZOffsetType>(
-                start_location, this->m_stream.previous()->range.end));
-            return return_statement.as_ptr();
-        }
-        auto expression = this->parse_expression();
-        token           = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::Semicolon) {
-            // TODO: required semicolon and got unexpected token.
-            return nullptr;
-        }
-        AST::Statements::FlowStatement<ZOffsetType> return_statement(
-            AST::Statements::FlowKind::Return, expression);
-        return_statement.set_location(
-            OffsetRange<ZOffsetType>(start_location, token->range.end));
-        return return_statement.as_ptr();
-    }
+    ZStatement ZParser::parse_statement() {
+        const NestingScope nesting(*this);
+        if (!nesting) return nullptr;
 
-    AST::Statement<ZOffsetType> ZParser::parse_goto_statement() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::Goto) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_location = token->range.begin;
-        this->m_stream.advance();  // consume 'goto'
-
-        AST::Atomic<ZOffsetType> identifier = this->parse_identifier_atomic();
-        if (!identifier) {
-            // TODO: goto requires identifier afterwards.
-            return nullptr;
-        }
-
-        token = this->m_stream.peek();
-        if (!this->m_stream.match(ZTokenKind::Semicolon)) {
-            // TODO: error missing semicolon after break statement.
-            return nullptr;
-        }
-        this->m_stream.advance();  // consume ';'
-
-        AST::Statements::FlowStatement<ZOffsetType> goto_statement(
-            AST::Statements::FlowKind::Goto, identifier);
-
-        goto_statement.set_location(
-            OffsetRange<ZOffsetType>(start_location, token->range.end));
-
-        return goto_statement.as_ptr();
-    }
-
-    AST::Statement<ZOffsetType> ZParser::parse_continue_statement() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::Continue) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_location = token->range.begin;
-        this->m_stream.advance();  // consume 'continue'
-
-        token = this->m_stream.peek();
-        if (!token) {
-            // TODO: unexpected eof.
-            return nullptr;
-        }
-
-        AST::Atomic<ZOffsetType> identifier = nullptr;
-        if (token->kind == ZTokenKind::Identifier) {
-            identifier = this->parse_identifier_atomic();
-        }
-
-        token = this->m_stream.peek();
-        if (!this->m_stream.match(ZTokenKind::Semicolon)) {
-            // TODO: error missing semicolon after break statement.
-            return nullptr;
-        }
-        this->m_stream.advance();  // consume ';'
-
-        AST::Statements::FlowStatement<ZOffsetType> continue_statement(
-            AST::Statements::FlowKind::Continue, identifier);
-
-        continue_statement.set_location(
-            OffsetRange<ZOffsetType>(start_location, token->range.end));
-
-        return continue_statement.as_ptr();
-    }
-
-    AST::Statement<ZOffsetType> ZParser::parse_break_statement() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::Break) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_location = token->range.begin;
-        this->m_stream.advance();  // consume 'break'
-
-        token = this->m_stream.peek();
-        if (!token) {
-            // TODO: unexpected eof.
-            return nullptr;
-        }
-
-        AST::Atomic<ZOffsetType> identifier = nullptr;
-        if (token->kind == ZTokenKind::Identifier) {
-            identifier = this->parse_identifier_atomic();
-        }
-
-        token = this->m_stream.peek();
-        if (!this->m_stream.match(ZTokenKind::Semicolon)) {
-            // TODO: error missing semicolon after break statement.
-            return nullptr;
-        }
-        this->m_stream.advance();  // consume ';'
-
-        AST::Statements::FlowStatement<ZOffsetType> break_statement(
-            AST::Statements::FlowKind::Break, identifier);
-
-        break_statement.set_location(
-            OffsetRange<ZOffsetType>(start_location, token->range.end));
-
-        return break_statement.as_ptr();
-    }
-
-    AST::Statement<ZOffsetType> ZParser::parse_label_statement() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::Label) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_location = token->range.begin;
-
-        this->m_stream.advance();  // consume 'label'
-        auto identifier = this->parse_identifier_atomic();
-        if (!identifier) {
-            // TODO: report error label requires identifier afterwards.
-            return nullptr;
-        }
-        auto end_location = identifier->location().end;
-
-        if (!this->m_stream.match(ZTokenKind::Colon)) {
-            // TODO: report error if strict.
-        } else {
-            end_location = this->m_stream.previous()->range.end;
-        }
-
-        AST::Statements::LabelStatement<ZOffsetType> label_statement(
-            identifier);
-        label_statement.set_location(
-            OffsetRange<ZOffsetType>(start_location, end_location));
-        return label_statement.as_ptr();
-    }
-
-    AST::Statement<ZOffsetType> ZParser::parse_block_statement() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::LBrace) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_position = token->range.begin;
-        this->m_stream.advance();
-
-        std::vector<AST::Statement<ZOffsetType>> block_body;
-        while (!this->m_stream.end() &&
-               this->m_stream.peek()->kind != ZTokenKind::RBrace) {
-            auto statement = this->parse_statement();
-            if (!statement) {
-                return nullptr;
-            }
-            block_body.emplace_back(std::move(statement));
-        }
-
-        token = this->m_stream.peek();
-        if (!token || token->kind != ZTokenKind::RBrace) {
-            // TODO: report error required enclosing '}'
-            return nullptr;
-        }
-        this->m_stream.advance();  // consume '}'
-        AST::Statements::BlockStatement<ZOffsetType> block(block_body);
-        block.set_location(
-            OffsetRange<ZOffsetType>(start_position, token->range.end));
-        return block.as_ptr();
-    }
-
-    AST::Statement<ZOffsetType> ZParser::parse_statement() const {
-        auto token = this->m_stream.peek();
-        switch (token->kind) {
+        switch (this->kind()) {
+            case ZTokenKind::Pub:
+            case ZTokenKind::Let:
             case ZTokenKind::Type:
-            case ZTokenKind::Let: {
-                auto declaration = parse_declaration();
-                auto token       = this->m_stream.peek();
-                if (!token || token->kind != ZTokenKind::Semicolon) {
-                    // TODO: add error, we require semicolon after declaration
-                    // statement.
-                    return nullptr;
-                }
-                this->m_stream.advance();
-                AST::Statements::DeclarationStatement<ZOffsetType>
-                    declaration_statement(declaration);
-                declaration_statement.set_location(OffsetRange<ZOffsetType>(
-                    declaration->location().begin, token->range.end));
-                return declaration_statement.as_ptr();
-            } break;
+            case ZTokenKind::Trait:
+            case ZTokenKind::Enforce:
+            case ZTokenKind::Use: {
+                auto declaration = this->parse_declaration();
+                if (declaration == nullptr) return nullptr;
+                return this->parse_declaration_statement(
+                    std::move(declaration));
+            }
             case ZTokenKind::LBrace:
                 return this->parse_block_statement();
             case ZTokenKind::Label:
                 return this->parse_label_statement();
             case ZTokenKind::Break:
-                return this->parse_break_statement();
             case ZTokenKind::Continue:
-                return this->parse_continue_statement();
+                return this->parse_jump_statement();
             case ZTokenKind::Goto:
                 return this->parse_goto_statement();
             case ZTokenKind::Return:
                 return this->parse_return_statement();
             default:
-                AST::Expression<ZOffsetType> expression =
-                    this->parse_expression();
-                if (!expression) {
-                    // TODO: report error;
-                    return nullptr;
-                }
-                auto token = this->m_stream.peek();
-                if (!token || token->kind != ZTokenKind::Semicolon) {
-                    // TODO: report error required semicolon after expression
-                    // statement.
-                    return nullptr;
-                }
-                this->m_stream.advance();  // consume ';'
-                AST::Statements::ExpressionStatement<ZOffsetType>
-                    expression_statement(std::move(expression));
-                expression_statement.set_location(OffsetRange<ZOffsetType>(
-                    expression->location().begin, token->range.end));
-                return expression_statement.as_ptr();
+                break;
         }
+
+        const auto begin      = this->here().begin;
+        auto       expression = this->parse_expression();
+        if (expression == nullptr ||
+            !this->expect(ZTokenKind::Semicolon,
+                          "Expected ';' after the expression.")) {
+            return nullptr;
+        }
+        return this->make<AST::Statements::ExpressionStatement<ZOffsetType>>(
+            begin, std::move(expression));
+    }
+
+    /// Consumes the `;` and wraps the declaration.
+    ZStatement ZParser::parse_declaration_statement(ZDeclaration declaration) {
+        const auto begin = declaration->location().begin;
+        if (!this->expect(ZTokenKind::Semicolon,
+                          "Expected ';' after the declaration.")) {
+            return nullptr;
+        }
+        return this->make<AST::Statements::DeclarationStatement<ZOffsetType>>(
+            begin, std::move(declaration));
+    }
+
+    ZStatement ZParser::parse_block_statement() {
+        const auto begin = this->here().begin;
+        if (!this->expect(ZTokenKind::LBrace, "Expected '{'.")) return nullptr;
+
+        std::vector<ZStatement> statements;
+        while (!this->at_end() && !this->at(ZTokenKind::RBrace)) {
+            const auto base = this->m_open;
+            if (auto statement = this->parse_statement()) {
+                statements.push_back(std::move(statement));
+            } else {
+                this->synchronize(base, true);
+            }
+        }
+
+        if (!this->expect(ZTokenKind::RBrace,
+                          "Expected '}' at the end of the block.")) {
+            return nullptr;
+        }
+        return this->make<AST::Statements::BlockStatement<ZOffsetType>>(
+            begin, std::move(statements));
+    }
+
+    ZStatement ZParser::parse_label_statement() {
+        const auto begin = this->here().begin;
+        this->take();  // consume 'label'
+
+        auto name = this->parse_identifier_atomic("Expected a label name.");
+        if (name == nullptr ||
+            !this->expect(ZTokenKind::Colon,
+                          "Expected ':' after the label name.")) {
+            return nullptr;
+        }
+        return this->make<AST::Statements::LabelStatement<ZOffsetType>>(
+            begin, std::move(name));
+    }
+
+    /// `break` and `continue`, with an optional label.
+    ZStatement ZParser::parse_jump_statement() {
+        const auto begin = this->here().begin;
+        const auto flow =
+            this->at(ZTokenKind::Break) ? FlowKind::Break : FlowKind::Continue;
+        this->take();  // consume 'break' or 'continue'
+
+        ZAtomic label;
+        if (this->at(ZTokenKind::Identifier)) {
+            label = this->parse_identifier_atomic("Expected a label name.");
+        }
+        if (!this->expect(ZTokenKind::Semicolon,
+                          "Expected a label or ';' after the jump.")) {
+            return nullptr;
+        }
+        return label == nullptr
+                   ? this->make<FlowStatement>(begin, flow)
+                   : this->make<FlowStatement>(begin, flow, std::move(label));
+    }
+
+    ZStatement ZParser::parse_goto_statement() {
+        const auto begin = this->here().begin;
+        this->take();  // consume 'goto'
+
+        auto label =
+            this->parse_identifier_atomic("Expected a label after 'goto'.");
+        if (label == nullptr ||
+            !this->expect(ZTokenKind::Semicolon,
+                          "Expected ';' after the label.")) {
+            return nullptr;
+        }
+        return this->make<FlowStatement>(begin, FlowKind::Goto,
+                                         std::move(label));
+    }
+
+    ZStatement ZParser::parse_return_statement() {
+        const auto begin = this->here().begin;
+        this->take();  // consume 'return'
+
+        if (this->accept(ZTokenKind::Semicolon)) {
+            return this->make<FlowStatement>(begin, FlowKind::Return);
+        }
+
+        auto value = this->parse_expression();
+        if (value == nullptr ||
+            !this->expect(ZTokenKind::Semicolon,
+                          "Expected ';' after the returned value.")) {
+            return nullptr;
+        }
+        return this->make<FlowStatement>(begin, FlowKind::Return,
+                                         std::move(value));
     }
 }  // namespace Z::Zaban::Langs::ZLang

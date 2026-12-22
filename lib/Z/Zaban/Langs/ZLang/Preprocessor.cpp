@@ -91,8 +91,14 @@ namespace Z::Zaban::Langs::ZLang {
             /// Only identifiers and strings have a string form, so only they
             /// can appear on either side of '==' or '!='.
             static bool is_operand(ZLexerTokenKind k) {
-                return k == ZLexerTokenKind::Identifier ||
-                       k == ZLexerTokenKind::String;
+                return k == ZLexerTokenKind::Identifier || is_quoted(k);
+            }
+
+            /// 'x' lexes as a Char, and both quote styles spell the same
+            /// operand here.
+            static bool is_quoted(ZLexerTokenKind k) {
+                return k == ZLexerTokenKind::String ||
+                       k == ZLexerTokenKind::Char;
             }
 
             static bool is_cmp_op(ZLexerTokenKind k) {
@@ -105,7 +111,7 @@ namespace Z::Zaban::Langs::ZLang {
                 const auto& t = _tokens[_pos];
                 ++_pos;
 
-                if (t.kind == ZLexerTokenKind::String) {
+                if (is_quoted(t.kind)) {
                     return strip_quote(_pp.text_of(t));
                 }
                 auto name = _pp.text_of(t);
@@ -191,6 +197,7 @@ namespace Z::Zaban::Langs::ZLang {
                     }
 
                     case ZLexerTokenKind::String:
+                    case ZLexerTokenKind::Char:
                         ++_pos;
                         return !strip_quote(_pp.text_of(t)).empty();
 

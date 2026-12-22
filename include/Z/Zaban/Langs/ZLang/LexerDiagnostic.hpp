@@ -23,6 +23,7 @@ namespace Z::Zaban::Langs::ZLang {
         ErrorUnterminatedComment,
         ErrorInvalidCharacter,
         ErrorInvalidEscapeSequence,
+        ErrorInvalidCharLiteral,
         ErrorUnexpectedEndOfFile,
         ErrorIncompleteBinaryNumber,
         ErrorIncompleteOctalNumber,

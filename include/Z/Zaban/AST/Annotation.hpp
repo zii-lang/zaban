@@ -52,6 +52,9 @@ namespace Z::Zaban::AST {
         /// (e.g. `unsigned long long`). Kept apart from Primitive so it is
         /// never cast to the shared PrimitiveAnnotation.
         CPrimitive,
+        /// A named type that can be a path and can carry generic arguments
+        /// (e.g. `geom::Point`, `vec<i32>`).
+        Named,
     };
 
     /** @brief Base interface for all type annotation AST nodes.

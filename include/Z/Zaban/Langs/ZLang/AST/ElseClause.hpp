@@ -23,6 +23,11 @@ namespace Z::Zaban::AST::ZLang {
             return NodeKind::ElseClause;
         }
 
+        /** @brief Returns the statement to run. */
+        StatementType get_result() const {
+            return m_result;
+        }
+
         ElseClause<OffsetType> as_ptr() const {
             return std::make_shared<ElseNode<OffsetType>>(*this);
         }

@@ -19,7 +19,8 @@ namespace Z::Zaban::Langs::ZLang {
             copy._state = this->_state;
 
             // Keep the original token start from the previous lexer
-            copy._token_start = this->_token_start;
+            copy._token_start    = this->_token_start;
+            copy._quote_progress = this->_quote_progress;
 
             // buffers are contiguous maning this one begins exactly where
             // scanning stopped and that is where it resumes
@@ -32,7 +33,9 @@ namespace Z::Zaban::Langs::ZLang {
         // Merge tokens at the lexer boundary.
         this->merge(copy);
 
-        this->_state = copy._state;
+        this->_state          = copy._state;
+        this->_token_start    = copy._token_start;
+        this->_quote_progress = copy._quote_progress;
 
         this->_tokens.reserve(this->_tokens.size() + copy._tokens.size());
 
@@ -69,9 +72,10 @@ namespace Z::Zaban::Langs::ZLang {
             rhs._state = this->_state;
 
             // Preserve where the unfinished token actually started.
-            rhs._token_start  = this->_token_start;
-            rhs._start_offset = this->_offset;
-            rhs._offset       = rhs._start_offset;
+            rhs._token_start    = this->_token_start;
+            rhs._quote_progress = this->_quote_progress;
+            rhs._start_offset   = this->_offset;
+            rhs._offset         = rhs._start_offset;
 
             rhs.scan();
         }
@@ -79,7 +83,9 @@ namespace Z::Zaban::Langs::ZLang {
         // Merge boundary tokens before moving the remaining tokens.
         this->merge(rhs);
 
-        this->_state = rhs._state;
+        this->_state          = rhs._state;
+        this->_token_start    = rhs._token_start;
+        this->_quote_progress = rhs._quote_progress;
 
         this->_tokens.reserve(this->_tokens.size() + rhs._tokens.size());
 

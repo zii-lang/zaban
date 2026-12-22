@@ -17,18 +17,32 @@ namespace Z::Zaban::AST::ZLang {
         using StatementType = Statement<OffsetType>;
 
        private:
-        bool          m_is_idependent = false;
+        bool          m_is_independent = false;
         ConditionType m_condition;
         StatementType m_result;
 
        public:
         WhenNode(bool is_independent, ConditionType condition,
                  StatementType result) :
-            m_is_idependent(is_independent), m_condition(condition),
+            m_is_independent(is_independent), m_condition(condition),
             m_result(result) {};
 
         NodeKind z_node_kind() const override {
-            return NodeKind::ElseClause;
+            return NodeKind::WhenClause;
+        }
+
+        /** @brief Returns whether this is a `when all` clause. */
+        bool is_independent() const {
+            return m_is_independent;
+        }
+
+        ConditionType get_condition() const {
+            return m_condition;
+        }
+
+        /** @brief Returns the statement to run. */
+        StatementType get_result() const {
+            return m_result;
         }
 
         WhenClause<OffsetType> as_ptr() const {

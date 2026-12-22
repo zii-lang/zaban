@@ -2,7 +2,6 @@
 
 #include <Z/Zaban/AST/Annotation.hpp>
 #include <Z/Zaban/AST/Atomic.hpp>
-#include <string>
 
 namespace Z::Zaban::AST::Annotations {
     /** @brief Represents a primitive type annotation.
@@ -27,12 +26,9 @@ namespace Z::Zaban::AST::Annotations {
             return BaseAnnotationKind::Primitive;
         }
 
-        // TODO: m_value is an Atomic (a shared_ptr), which doesn't convert to
-        // std::string, so this fails to compile the first time it is called.
-        // return the Atomic, or read its text through the source.
-        /** @brief Returns the primitive type value (it's either like i32 in
-         * languages like rust or in Z its string literal). */
-        std::string get_value() const {
+        /** @brief Returns the atomic that names the type. Its text is read
+         * through the source. */
+        AST::Atomic<OffsetType> get_value() const {
             return m_value;
         }
 

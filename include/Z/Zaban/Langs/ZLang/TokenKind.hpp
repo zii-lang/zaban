@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ostream>
+#include <string_view>
 
 namespace Z::Zaban::Langs::ZLang {
     /** @brief Represents the different token categories produced by the lexer.
@@ -79,6 +80,7 @@ namespace Z::Zaban::Langs::ZLang {
         PercentEqual,         // %=
         AmpEqual,             // &=
         PipeEqual,            // |=
+        CaretEqual,           // ^=
         GreaterGreaterEqual,  // >>=
         LesserLesserEqual,    // <<=
 
@@ -103,6 +105,7 @@ namespace Z::Zaban::Langs::ZLang {
         /** @brief Literal and identifier tokens. */
         Numeric,
         String,
+        Char,
         EndOfString,
         Identifier,
 
@@ -130,6 +133,15 @@ namespace Z::Zaban::Langs::ZLang {
         Else,
         And,
         Or,
+        Const,
+        Trait,
+        Enforce,
+        For,
+        Self,
+        Is,
+        Use,
+        Pub,
+        Private,
     };
 
     constexpr std::string_view to_string(TokenKind kind) {
@@ -233,6 +245,8 @@ namespace Z::Zaban::Langs::ZLang {
                 return "AmpEqual";
             case TokenKind::PipeEqual:
                 return "PipeEqual";
+            case TokenKind::CaretEqual:
+                return "CaretEqual";
             case TokenKind::EqualEqual:
                 return "EqualEqual";
             case TokenKind::ExclamEqual:
@@ -274,6 +288,8 @@ namespace Z::Zaban::Langs::ZLang {
                 return "Numeric";
             case TokenKind::String:
                 return "String";
+            case TokenKind::Char:
+                return "Char";
             case TokenKind::EndOfString:
                 return "EndOfString";
             case TokenKind::Identifier:
@@ -325,6 +341,24 @@ namespace Z::Zaban::Langs::ZLang {
                 return "And";
             case TokenKind::Or:
                 return "Or";
+            case TokenKind::Const:
+                return "Const";
+            case TokenKind::Trait:
+                return "Trait";
+            case TokenKind::Enforce:
+                return "Enforce";
+            case TokenKind::For:
+                return "For";
+            case TokenKind::Self:
+                return "Self";
+            case TokenKind::Is:
+                return "Is";
+            case TokenKind::Use:
+                return "Use";
+            case TokenKind::Pub:
+                return "Pub";
+            case TokenKind::Private:
+                return "Private";
         }
 
         return "<unknown>";

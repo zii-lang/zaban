@@ -37,6 +37,10 @@ namespace Z::Zaban::AST::ZLang {
             return NodeKind::HeaderConditions;
         }
 
+        const std::vector<Expression<OffsetType>>& get_headers() const {
+            return m_headers;
+        }
+
         HeaderConditions<OffsetType> as_ptr() const {
             return std::make_shared<HeaderConditionsNode<OffsetType>>(*this);
         }

@@ -4,11 +4,17 @@
 
 namespace Z::Zaban::AST::ZLang {
     enum class NodeKind {
-		Condition,
+        Condition,
         HeaderConditions,
         ConditionCombinator,
         ElseClause,
         WhenClause,
+        Pattern,
+        GenericParameter,
+        VariantCase,
+        FieldInitializer,
+        FunctionItem,
+        AssociatedTypeItem,
     };
 
     template<typename OffsetType = std::size_t>

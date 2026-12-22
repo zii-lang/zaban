@@ -32,6 +32,9 @@ namespace Z::Zaban::AST::Expressions {
         ///
         /// Produces the address of an expression.
         AddrOf,
+
+        /// Read-only address-of operator (`const &>`).
+        ConstAddrOf,
     };
 
     /** @brief Represents a prefix operation expression.

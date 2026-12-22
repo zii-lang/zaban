@@ -66,6 +66,10 @@ namespace Z::Zaban::Langs::ZLang {
             {{ZLexerTokenKind::Pipe, ZLexerTokenKind::Pipe},
              ZLexerTokenKind::PipePipe},
 
+            // ^=
+            {{ZLexerTokenKind::Caret, ZLexerTokenKind::Equal},
+             ZLexerTokenKind::CaretEqual},
+
             // =>
             {{ZLexerTokenKind::Equal, ZLexerTokenKind::Greater},
              ZLexerTokenKind::EqualBig},
@@ -142,8 +146,8 @@ namespace Z::Zaban::Langs::ZLang {
              ZLexerTokenKind::String},
     };
 
-    static std::optional<ZLexerTokenKind> merge(ZLexerTokenKind lhs,
-                                                ZLexerTokenKind rhs) {
+    std::optional<ZLexerTokenKind> merge_token_kinds(ZLexerTokenKind lhs,
+                                                     ZLexerTokenKind rhs) {
         auto it = merges.find({lhs, rhs});
 
         if (it == merges.end()) {
@@ -184,7 +188,7 @@ namespace Z::Zaban::Langs::ZLang {
                     break;
                 }
 
-                auto merge_kind = merge(token.kind, next.kind);
+                auto merge_kind = merge_token_kinds(token.kind, next.kind);
 
                 if (!merge_kind) {
                     break;
@@ -318,7 +322,9 @@ namespace Z::Zaban::Langs::ZLang {
     void ZLexer::merge(ZLexer& rhs) {
         merge_identifier_boundary(*this, rhs);
         merge_numeric_boundary(*this, rhs);
-        merge_double_tokens(*this);
-        this->_flags = unset(this->_flags, ZLexerInvalidationFlag::NeedsMerge);
+        // The caller appends rhs's tokens after this. They are still single
+        // characters, and an operator can straddle the seam, so the operators
+        // are merged once in finalize(), over the whole stream.
+        this->_flags |= ZLexerInvalidationFlag::NeedsMerge;
     }
 }  // namespace Z::Zaban::Langs::ZLang

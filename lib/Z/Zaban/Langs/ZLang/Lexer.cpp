@@ -51,6 +51,10 @@ namespace Z::Zaban::Langs::ZLang {
         this->_token_start = offset;
     }
 
+    ZLexerQuoteProgress& ZLexer::quote_progress() noexcept {
+        return this->_quote_progress;
+    }
+
     ZLexerPositionType ZLexer::get_end_offset() const noexcept {
         return this->_start_offset + this->_buffer.size();
     }
@@ -96,8 +100,11 @@ namespace Z::Zaban::Langs::ZLang {
                 // continue string function emits nothing when the quote never
                 // closes. we need to emit the chunk anyway so the text is not
                 // lost and the editor can still see a str where the src has one
-                add_token(*this, TokenKind::String, this->_token_start,
-                          this->_offset);
+                add_token(*this,
+                          this->_state == ZLexerInternalState::SQString
+                              ? TokenKind::Char
+                              : TokenKind::String,
+                          this->_token_start, this->_offset);
                 this->report(ZLexerDiagnosticKind::ErrorUnterminatedString,
                              range, "String literal is not terminated");
                 break;
@@ -107,9 +114,21 @@ namespace Z::Zaban::Langs::ZLang {
                              range, "Block comment is not terminated");
                 break;
             }
+            // A number is only left open right after its prefix, where a
+            // digit has to follow. The next buffer could still have supplied
+            // one, so this is not an error until the input ends.
+            case ZLexerInternalState::HexNumber:
+            case ZLexerInternalState::OctNumber:
+            case ZLexerInternalState::BinNumber:
+            case ZLexerInternalState::ScientificNumber: {
+                add_token(*this, TokenKind::Numeric, this->_token_start,
+                          this->_offset);
+                this->report(incomplete_number_kind(this->_state), range,
+                             incomplete_number_reason(this->_state));
+                break;
+            }
             default:
-                // normal and linecomment both close at EOI and continue_number
-                // already reports every incomplete numeric literal
+                // normal and linecomment both close at EOI
                 break;
         }
         this->_state = ZLexerInternalState::Normal;
