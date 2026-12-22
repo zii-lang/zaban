@@ -14,9 +14,8 @@ covers each section.
 
 | # | Where | Difference |
 |---|-------|------------|
-| K1 | `Lexer_merge_impl.cpp` | When a source is lexed in several buffers, a word or number that is cut at the seam is joined only when both halves are identifiers, or both are numbers. `let` + `ter`, `x` + `if`, `0` + `xff` and `1` + `e5` stay two tokens. A single buffer is not affected. |
-| K2 | `Lexer_scan_continue_impl.cpp` | A number that runs into a letter is one malformed token (`0b102`, `1else`). By longest match alone, `1else` would be `1` and `else`. |
-| K3 | `Parser.cpp` | Constructs nested more than `ZParser::MAX_NESTING` levels deep are rejected, because the parser recurses. |
+| K1 | `Lexer_scan_continue_impl.cpp` | A number that runs into a letter is one malformed token (`0b102`, `1else`). By longest match alone, `1else` would be `1` and `else`. |
+| K2 | `Parser.cpp` | Constructs nested more than `ZParser::MAX_NESTING` levels deep are rejected, because the parser recurses. |
 
 ## Left to the checker
 

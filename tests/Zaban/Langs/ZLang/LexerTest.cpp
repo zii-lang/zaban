@@ -522,8 +522,9 @@ namespace Z::Zaban::Tests {
     }
 
     TEST(ZLexer, HashBeforeIf) {
+        // The space matters: "#if" and "x" would spell "#ifx".
         std::string_view source1 = "#if";
-        std::string_view source2 = "x";
+        std::string_view source2 = " x";
 
         ZLexer lexer1(source1);
         ZLexer lexer2(source2, lexer1.get_end_offset());
@@ -1266,5 +1267,80 @@ namespace Z::Zaban::Tests {
         ASSERT_EQ(tokens.size(), 5);
         expect_token(whole, tokens[0], ZLexerTokenKind::String, "\"a\\\"b\"");
         expect_token(whole, tokens[2], ZLexerTokenKind::Numeric, "0xff");
+    }
+
+    /// Everything a caller sees of a finished lexer, as text.
+    static std::string describe(ZLexer& lexer) {
+        std::string out;
+        for (const auto& t: lexer.finalize()) {
+            out += std::to_string(static_cast<int>(t.kind)) + "@" +
+                   std::to_string(t.range.begin) + "-" +
+                   std::to_string(t.range.end) + "/" + std::to_string(t.flags) +
+                   " ";
+        }
+        std::vector<std::string> errors;
+        for (auto& d: diags(lexer).all()) {
+            errors.push_back(std::to_string(static_cast<int>(d.kind())) + "@" +
+                             std::to_string(d.range().begin) + "-" +
+                             std::to_string(d.range().end));
+        }
+        std::ranges::sort(errors);
+        for (const auto& error: errors) out += "\n" + error;
+        return out;
+    }
+
+    /**
+     * Expect: where a source is cut into buffers never shows in the result.
+     * Should: tokens, ranges, flags and diagnostics match a single scan, for
+     * every cut in two, for equal pieces of every small size, and when the
+     * right side is a concatenation itself.
+     */
+    TEST(ZLexer, ConcatMatchesASingleScanForEveryCut) {
+        const std::string_view sources[] = {
+            "letter = x; let ter if endif endloop1 a1b2 _ self",
+            "0xff 0b102 0o17+1e5 1.5e-3 .5 1. 1..5 a.5 0 007 1else 1e+ 0x;",
+            "a>>=b x?&&y !!z ^= :: @: .. ->*>p &>q <<= /= /",
+            "a // line == \"x\n#if b /* c **/ d /**/ e /*/ f */ g\n  h // end",
+            "\"a\\\"b\\q\" '\\'' 'ab' 'é' \"/*\" '' $ é \"open",
+            "x /* never closed *",
+        };
+
+        for (const auto source: sources) {
+            ZLexerBufferType whole_buffer = source;
+            ZLexer           whole(whole_buffer);
+            const auto       expected = describe(whole);
+
+            const auto piece = [&](std::size_t begin, std::size_t end) {
+                auto   buffer = source.substr(begin, end - begin);
+                ZLexer lexer(buffer, begin);
+                lexer.scan();
+                return lexer;
+            };
+
+            for (std::size_t cut = 0; cut <= source.size(); ++cut) {
+                auto lexer = piece(0, cut);
+                lexer << piece(cut, source.size());
+                EXPECT_EQ(describe(lexer), expected)
+                    << source.substr(0, cut) << " | " << source.substr(cut);
+
+                const auto middle = (cut + source.size()) / 2;
+                auto       left   = piece(0, cut);
+                auto       right  = piece(cut, middle);
+                right << piece(middle, source.size());
+                left << right;
+                EXPECT_EQ(describe(left), expected)
+                    << source.substr(0, cut) << " | ("
+                    << source.substr(cut, middle - cut) << " | "
+                    << source.substr(middle) << ")";
+            }
+
+            for (std::size_t size = 1; size <= 5; ++size) {
+                auto lexer = piece(0, size);
+                for (auto at = size; at < source.size(); at += size) {
+                    lexer << piece(at, std::min(at + size, source.size()));
+                }
+                EXPECT_EQ(describe(lexer), expected) << "pieces of " << size;
+            }
+        }
     }
 }  // namespace Z::Zaban::Tests

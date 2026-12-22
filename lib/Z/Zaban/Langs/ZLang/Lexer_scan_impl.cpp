@@ -62,6 +62,7 @@ namespace Z::Zaban::Langs::ZLang {
 
         // EOF terminates a line comment successfully.
         lexer.set_state(ZLexerInternalState::Normal);
+        lexer.quote_progress().in_line_comment = true;
 
         return ZLexerSkipResult::EndOfInput;
     }
@@ -72,6 +73,7 @@ namespace Z::Zaban::Langs::ZLang {
         // an unterminated comment is only diagnosed in finalize(). by then the
         // '*/' is no longer reachable from the cursor
         lexer.mark_token_start(start);
+        lexer.quote_progress() = {};
 
         while (true) {
             const auto* p0 = lexer.peek();
@@ -81,6 +83,10 @@ namespace Z::Zaban::Langs::ZLang {
             }
 
             const auto* p1 = lexer.peek(1);
+
+            if (p1 == nullptr) {
+                lexer.quote_progress().after_star = *p0 == '*';
+            }
 
             if (p1 != nullptr && *p0 == '*' && *p1 == '/') {
                 lexer.advance(2);

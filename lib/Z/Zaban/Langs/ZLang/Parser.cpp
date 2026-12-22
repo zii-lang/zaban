@@ -178,15 +178,60 @@ namespace Z::Zaban::Langs::ZLang {
     }
 
     /// Whether the current token starts a new statement although the broken one
-    /// before it never reached its `;`.
-    bool ZParser::is_recovery_point() const {
-        // TODO(human): recognize tokens that are safe to resume at.
-        return false;
+    /// before it never reached its `;`. The token after it is checked too,
+    /// because a misplaced keyword, as in `let type = 1;`, starts nothing.
+    bool ZParser::is_recovery_point(const OpenCounts& base) const {
+        // Inside braces that the broken statement opened, the same tokens
+        // belong to its body: `type` is also a trait item.
+        if (this->m_open.braces > base.braces) return false;
+
+        const auto next  = this->kind(1);
+        const bool named = next == ZTokenKind::Identifier;
+
+        switch (this->kind()) {
+            case ZTokenKind::Pub:
+                return next == ZTokenKind::Type || next == ZTokenKind::Trait ||
+                       (this->m_is_signature ? named : next == ZTokenKind::Let);
+            case ZTokenKind::Enforce:
+                return named || next == ZTokenKind::Lesser;
+            case ZTokenKind::Use:
+                return named;
+            case ZTokenKind::Type:
+            case ZTokenKind::Trait:
+                // A signature file only has these after `pub`.
+                return named && !this->m_is_signature;
+            case ZTokenKind::Let:
+                return (named || next == ZTokenKind::Const) &&
+                       !this->m_is_signature;
+            default:
+                break;
+        }
+
+        // A jump is often the whole body of a clause. Resuming at one inside
+        // an open `if` would leave its `endif` behind as a second error.
+        if (this->m_is_signature || this->m_open.sentinels > base.sentinels) {
+            return false;
+        }
+
+        switch (this->kind()) {
+            case ZTokenKind::Label:
+            case ZTokenKind::Goto:
+                return named;
+            case ZTokenKind::Break:
+            case ZTokenKind::Continue:
+                return named || next == ZTokenKind::Semicolon;
+            case ZTokenKind::Return:
+                return next != ZTokenKind::Equal && next != ZTokenKind::Colon;
+            default:
+                return false;
+        }
     }
 
     /// Skips the rest of a broken statement. `base` is what was open when the
     /// statement started, so a `;` inside a body it opened does not end it.
-    void ZParser::synchronize(const OpenCounts& base, bool in_block) {
+    /// `consumed_end` is where the token before the statement ended.
+    void ZParser::synchronize(const OpenCounts& base, ZOffsetType consumed_end,
+                              bool in_block) {
         while (!this->at_end()) {
             if (this->at(ZTokenKind::RBrace) &&
                 this->m_open.braces <= base.braces) {
@@ -199,7 +244,12 @@ namespace Z::Zaban::Langs::ZLang {
                 break;
             }
 
-            if (this->is_recovery_point()) break;
+            // Resuming at the token that the statement itself failed on would
+            // never get past it.
+            if (this->m_last_end != consumed_end &&
+                this->is_recovery_point(base)) {
+                break;
+            }
 
             const bool ends = this->at(ZTokenKind::Semicolon) &&
                               this->m_open.braces <= base.braces &&
@@ -215,11 +265,12 @@ namespace Z::Zaban::Langs::ZLang {
         ZModule module{};
 
         while (!this->at_end()) {
-            const auto base = this->m_open;
+            const auto base         = this->m_open;
+            const auto consumed_end = this->m_last_end;
             if (auto statement = this->parse_statement()) {
                 module.emplace_back(std::move(statement));
             } else {
-                this->synchronize(base, false);
+                this->synchronize(base, consumed_end, false);
             }
         }
 
@@ -227,18 +278,20 @@ namespace Z::Zaban::Langs::ZLang {
     }
 
     ZModule ZParser::parse_signature() {
+        this->m_is_signature = true;
         ZModule module{};
 
         while (!this->at_end()) {
-            const auto base = this->m_open;
-            auto       item = this->parse_signature_item();
-            auto statement  = item == nullptr
-                                  ? nullptr
-                                  : this->parse_declaration_statement(item);
+            const auto base         = this->m_open;
+            const auto consumed_end = this->m_last_end;
+            auto       item         = this->parse_signature_item();
+            auto statement = item == nullptr
+                                 ? nullptr
+                                 : this->parse_declaration_statement(item);
             if (statement != nullptr) {
                 module.emplace_back(std::move(statement));
             } else {
-                this->synchronize(base, false);
+                this->synchronize(base, consumed_end, false);
             }
         }
 

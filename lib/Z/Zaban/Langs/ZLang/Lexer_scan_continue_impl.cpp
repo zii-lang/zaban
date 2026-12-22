@@ -33,53 +33,31 @@ namespace Z::Zaban::Langs::ZLang {
     }
 
     static ScanResult continue_line_comment(ZLexer& lexer) {
-        const auto start = lexer.get_offset();
-
+        // The newline itself is ordinary whitespace.
         while (const auto* p = lexer.peek()) {
-            const auto* next = lexer.peek(1);
-
-            std::size_t newline_count;
-            if (Lex::ScanUtil::is_newline_seq(*p, next ? *next : 0,
-                                              &newline_count)) {
-                lexer.advance(newline_count);
-                break;
-            }
-
+            if (Lex::CharUtil::is_linefeed(*p)) break;
             lexer.advance();
         }
 
-        if (lexer.get_offset() == start) {
-            // Nothing continued the line comment.
-            lexer.set_state(ZLexerInternalState::Normal);
-            return ScanResult::Scanned;
-        }
-
+        lexer.quote_progress().in_line_comment = lexer.eob();
         lexer.set_state(ZLexerInternalState::Normal);
         return ScanResult::Scanned;
     }
 
     static ScanResult continue_block_comment(ZLexer& lexer) {
-        const auto start = lexer.get_offset();
+        auto& after_star = lexer.quote_progress().after_star;
 
         while (const auto* p = lexer.peek()) {
-            const auto* next = lexer.peek(1);
+            const char c = *p;
+            lexer.advance();
 
-            if (*p == '*' && next != nullptr && *next == '/') {
-                lexer.advance(2);
+            if (after_star && c == '/') {
                 lexer.set_state(ZLexerInternalState::Normal);
                 return ScanResult::Scanned;
             }
-
-            lexer.advance();
+            after_star = c == '*';
         }
 
-        if (lexer.get_offset() == start) {
-            // Nothing continued the block comment.
-            lexer.set_state(ZLexerInternalState::Normal);
-            return ScanResult::Scanned;
-        }
-
-        lexer.set_state(ZLexerInternalState::BlockComment);
         return ScanResult::Incomplete;
     }
 

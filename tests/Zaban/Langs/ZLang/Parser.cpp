@@ -692,6 +692,63 @@ namespace Z::Zaban::Tests {
                   "(let ok2 2)");
     }
 
+    TEST(ZParser, ResumesAtTheNextStatementWhenTheEndIsMissing) {
+        const auto parsed = run(R"(
+            let a = 1
+            let b = 2;
+            use std::io
+            pub type P = struct { x: i32 }
+            trait Show<T> { bad; type Item; }
+            enforce<T> Show for *T {};
+            let f = func() {
+                x = 1
+                return x;
+                if a => y;
+                let c = 3;
+                g()
+                label out:
+                loop z => broken broken; else => break; endloop;
+                last();
+            };
+            pub enforce Copy for P {};
+        )");
+
+        EXPECT_EQ(parsed.errors.size(), 9);
+        EXPECT_EQ(parsed.tree,
+                  "(let b 2)\n"
+                  "(enforce<T> Show for *T {})\n"
+                  "(let f (func () {(return x) (let c 3) (label out) (call "
+                  "last)}))\n"
+                  "(enforce Copy for P {})");
+    }
+
+    TEST(ZParser, AMisplacedKeywordIsOneError) {
+        expect_error("let type = 1;", Kind::ErrorExpectedIdentifier,
+                     "type = 1;");
+        expect_error("let return = 1;", Kind::ErrorExpectedIdentifier,
+                     "return = 1;");
+        expect_error("f(use);", Kind::ErrorExpectedExpression, "use);");
+        expect_error("use(x);", Kind::ErrorExpectedIdentifier, "(x);");
+        expect_error("trait let<T> {};", Kind::ErrorExpectedIdentifier,
+                     "let<T> {};");
+    }
+
+    TEST(ZParser, SignatureFileResumesAtTheNextItem) {
+        const auto parsed = run(R"(
+            pub f : func()
+            pub type Q = struct<T>
+            enforce Drop for Q;
+            type hidden;
+            pub g : func();
+        )",
+                                FileKind::Signature);
+
+        EXPECT_EQ(parsed.errors.size(), 3);
+        EXPECT_EQ(parsed.tree,
+                  "(enforce Drop for Q {})\n"
+                  "(pub sig g ())");
+    }
+
     TEST(ZParser, DeepNestingIsAnErrorNotACrash) {
         const auto repeat = [](std::string_view text, std::size_t count) {
             std::string out;

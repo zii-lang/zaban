@@ -81,6 +81,8 @@ namespace Z::Zaban::Langs::ZLang {
         OpenCounts  m_open;
         /// Set once nesting was too deep. The rest of the input is dropped.
         bool m_aborted = false;
+        /// Set while parsing a `.zi` file, which has fewer kinds of items.
+        bool m_is_signature = false;
 
         /// Counts one level of recursion for as long as it lives.
         class NestingScope {
@@ -128,8 +130,9 @@ namespace Z::Zaban::Langs::ZLang {
         /// parse function can return the call.
         std::nullptr_t fail(ZParserDiagnosticKind kind,
                             std::string_view      reason);
-        void           synchronize(const OpenCounts& base, bool in_block);
-        bool           is_recovery_point() const;
+        void synchronize(const OpenCounts& base, ZOffsetType consumed_end,
+                         bool in_block);
+        bool is_recovery_point(const OpenCounts& base) const;
 
         // ─────────────────────────────────────────────
         // Helpers

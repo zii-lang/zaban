@@ -69,11 +69,12 @@ namespace Z::Zaban::Langs::ZLang {
 
         std::vector<ZStatement> statements;
         while (!this->at_end() && !this->at(ZTokenKind::RBrace)) {
-            const auto base = this->m_open;
+            const auto base         = this->m_open;
+            const auto consumed_end = this->m_last_end;
             if (auto statement = this->parse_statement()) {
                 statements.push_back(std::move(statement));
             } else {
-                this->synchronize(base, true);
+                this->synchronize(base, consumed_end, true);
             }
         }
 
