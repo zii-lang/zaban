@@ -4,6 +4,11 @@ This directory contains the extended AST for ZLang, including the expression tre
 
 The extended AST builds on the base language model by introducing additional node types that support more expressive control-flow constructs and condition evaluation.
 
+> The normative syntax is the [grammar](https://zii-lang.github.io/design/docs/language/grammar) in the design repository
+> (`docs/language/grammar.mdx`). This document explains intent and
+> examples. Where the two disagree, the grammar wins. Known gaps between the
+> grammar and the parser are listed in `../PARSER_CONFORMANCE.md`.
+
 ## Conditionals
 
 ZLang uses a **sentinel-based structure** for both conditionals and loops. Each construct begins with an opening keyword and ends with a corresponding closing keyword.
@@ -137,7 +142,8 @@ The above code throws a compiler error.
 
 ### Condition Combinator Solution
 Maybe you want to check a multiple times in `when` clause, then the consumption of half condition is
-not what you want to solve this issue we introduce 3 function-based conditions.
+not what you want to solve this issue we introduce 2 function-based conditions.
+Either form may be followed by a comparison applied to the call result (`[] add == 24`).
 
 #### Pass All
 This kind of function-based conditions passes all of the headers to the function given to it:
@@ -165,21 +171,12 @@ if( (add(a,b) == 24) && a == 10) {...}
 When pass all is used if header conditions are more than function acceptable arguments, we pass as much as we can.
 But if it's lesser then a compiler error will be thrown.
 
-#### Indexed Functional
-In this mode we pass indexes:
-```z
-if a, b, c
-    when (0, 2) some_func == true => {...}
-    when (1, 2, 0) some_other_func == false => {...}
-endif;
-```
-in this case above we pass a,c to `some_func` and `b,c,a` in order to `some_other_func`. we can still use half conditions and condition combinators here.
-
-```z
-if a, b, c
-    when (0, 1) some_func == true and (1, 2) some_func == true => {...}
-endif;
-```
+#### Indexed Functional (removed)
+An earlier design passed headers by index, as in `when (0, 2) some_func == true`.
+It was removed because `(` already starts a grouped condition, so
+`(0, 2) some_func` could not be told apart from a group without unbounded
+lookahead. To pass a chosen subset of headers, name them with the exact form
+below: `when [a, c] some_func == true`.
 
 #### Exact Functional
 Well sometimes you need to pass other arguments to the function too, so condition headers are not a thing here.
@@ -188,6 +185,24 @@ if a, b, c
     when [10, a] some_func == true => {...}
 endif;
 ```
+
+### Pattern Conditions
+`is <pattern>` matches the next header against a pattern and consumes it, the
+same way a half-condition does. `<expr> is <pattern>` matches an explicit value
+instead and consumes nothing. Names bound by the pattern are visible in that
+clause's body.
+
+```z
+if parse(s)
+    when is Ok(v)  => use(v);
+    when is Err(e) => log(e);
+endif;
+
+if find(xs, k) is Some(i) => use(i); endif;
+```
+
+See [Error handling](https://zii-lang.github.io/design/docs/language/error-handling) for `option`, `result` and the `?`, `??` and `!!`
+operators.
 
 ## LoopExpression
 
