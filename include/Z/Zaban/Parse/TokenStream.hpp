@@ -10,7 +10,7 @@ namespace Z::Zaban::Parse {
 
        private:
         // NOTE: peek(), previous() and advance() hand out pointers into this
-        // vector, so it must not be modified after construction.
+        // vector, so it must not be resized after construction.
         std::vector<TokenType> m_tokens;
         // WARNING: this assumes that token count fits in OffsetType
         // we need to change it to std::size_t probably if we ever face an error
@@ -59,6 +59,18 @@ namespace Z::Zaban::Parse {
             if (this->end()) return nullptr;
 
             return &this->m_tokens[this->m_offset++];
+        }
+
+        /** @brief Overwrites the current token. Does nothing past the end.
+         *
+         * Lets a parser consume the first part of a token, such as one `>` of
+         * a `>>` that closes two generic lists. Pointers to the token stay
+         * valid and see the new value.
+         */
+        void replace_current(const TokenType& token) {
+            if (this->m_offset < this->m_tokens.size()) {
+                this->m_tokens[this->m_offset] = token;
+            }
         }
 
         /** @brief Returns whether the stream is exhausted or positioned on the

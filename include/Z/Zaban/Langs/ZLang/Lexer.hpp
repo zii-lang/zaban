@@ -8,8 +8,11 @@
 #include <Z/Zaban/Lex/Lexer.hpp>
 #include <Z/Zaban/Lex/ScanUtil.hpp>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 #include "Z/Zaban/SourcePosition.hpp"
 
@@ -163,6 +166,33 @@ namespace Z::Zaban::Langs::ZLang {
             {"else", ZLexerTokenKind::Else},
             {"and", ZLexerTokenKind::And},
             {"or", ZLexerTokenKind::Or},
+            {"const", ZLexerTokenKind::Const},
+            {"trait", ZLexerTokenKind::Trait},
+            {"enforce", ZLexerTokenKind::Enforce},
+            {"for", ZLexerTokenKind::For},
+            {"self", ZLexerTokenKind::Self},
+            {"is", ZLexerTokenKind::Is},
+            {"use", ZLexerTokenKind::Use},
+            {"pub", ZLexerTokenKind::Pub},
+            {"private", ZLexerTokenKind::Private},
+    };
+
+    /// Progress inside a quoted literal or a comment. Either can be split
+    /// across two buffers, so this has to survive the seam together with the
+    /// token start.
+    struct ZLexerQuoteProgress {
+        /// The last character read was an unconsumed backslash.
+        bool escaped = false;
+        /// Characters read so far. An escape sequence counts as one, and so
+        /// does a multi-byte UTF-8 sequence.
+        std::size_t characters = 0;
+        /// The last character of a block comment so far was a `*`, so a `/`
+        /// closes it.
+        bool after_star = false;
+        /// The input ended inside a line comment. That ends the comment, so the
+        /// lexer is back in the normal state, but in a following buffer the
+        /// comment goes on.
+        bool in_line_comment = false;
     };
 
     class ZLexer : public Zaban::Lex::Lexer<ZLexerTokenType, ZLexerPositionType,
@@ -179,6 +209,16 @@ namespace Z::Zaban::Langs::ZLang {
         /// opening characters are no longer reachable, so the start has to be
         /// carried across rather than recomputed.
         ZLexerPositionType _token_start = 0;
+
+        /// Carried across buffers for the same reason as _token_start.
+        ZLexerQuoteProgress _quote_progress = {};
+
+        /// Every buffer that was concatenated, this one's own first. Empty
+        /// until the first concat.
+        std::vector<ZLexerBufferType> _parts = {};
+
+        /// What unsettled_tail() returns once there are several parts.
+        std::string _tail = {};
 
         // ─────────────────────────────────────────────
         // Output
@@ -214,6 +254,13 @@ namespace Z::Zaban::Langs::ZLang {
         void concat(ZLexer&&);
         void concat(const ZLexer&);
 
+        void append(ZLexer& chunk);
+        void append_scanned(ZLexer& chunk);
+        void rescan_as_continuation(ZLexer& chunk);
+        void rescan_with_tail(ZLexer& chunk, const std::string& tail);
+        [[nodiscard]]
+        std::string unsettled_tail() const;
+
        public:
         explicit ZLexer(ZLexerBufferType&);
         explicit ZLexer(ZLexerBufferType&, ZLexerPositionType);
@@ -239,7 +286,6 @@ namespace Z::Zaban::Langs::ZLang {
         std::vector<ZLexerTokenType> finalize() override;
 
         void merge();
-        void merge(ZLexer& rhs);
 
         // Access
         [[nodiscard]] ZLexerInternalState get_state() const noexcept;
@@ -276,9 +322,18 @@ namespace Z::Zaban::Langs::ZLang {
         ZLexerPositionType get_token_start() const noexcept;
         void               mark_token_start(ZLexerPositionType);
 
+        [[nodiscard]]
+        ZLexerQuoteProgress& quote_progress() noexcept;
+
         ZLexer& operator<<(const ZLexer& rhs);
         ZLexer& operator<<(ZLexer&& rhs);
     };
+
+    /** @brief Returns the token that two adjacent tokens spell together, or
+     * nullopt when they stay separate. */
+    [[nodiscard]]
+    std::optional<ZLexerTokenKind> merge_token_kinds(ZLexerTokenKind lhs,
+                                                     ZLexerTokenKind rhs);
 
     constexpr bool is_identifier_start(const char ch) noexcept {
         return ch == '_' || Lex::CharUtil::is_alpha(ch);
@@ -296,6 +351,36 @@ namespace Z::Zaban::Langs::ZLang {
         }
 
         return ZLexerTokenKind::Identifier;
+    }
+
+    /** @brief The diagnostic for a number that ends right after the prefix or
+     * exponent marker which put the lexer in `state`. */
+    constexpr ZLexerDiagnosticKind incomplete_number_kind(
+        ZLexerInternalState state) {
+        switch (state) {
+            case ZLexerInternalState::HexNumber:
+                return ZLexerDiagnosticKind::ErrorIncompleteHexNumber;
+            case ZLexerInternalState::OctNumber:
+                return ZLexerDiagnosticKind::ErrorIncompleteOctalNumber;
+            case ZLexerInternalState::BinNumber:
+                return ZLexerDiagnosticKind::ErrorIncompleteBinaryNumber;
+            default:
+                return ZLexerDiagnosticKind::ErrorIncompleteScientificNumber;
+        }
+    }
+
+    constexpr std::string_view incomplete_number_reason(
+        ZLexerInternalState state) {
+        switch (state) {
+            case ZLexerInternalState::HexNumber:
+                return "Hexadecimal number is not complete.";
+            case ZLexerInternalState::OctNumber:
+                return "Octal number is not complete.";
+            case ZLexerInternalState::BinNumber:
+                return "Binary number is not complete.";
+            default:
+                return "Scientific number is not complete.";
+        }
     }
 
     constexpr void add_token(ZLexer& lexer, TokenKind kind,

@@ -15,6 +15,16 @@ namespace Z::Zaban::AST::Expressions {
         AddAdd,
         /// Post-decrement operator (`--`).
         SubSub,
+
+        /// Propagation operator (`?`).
+        ///
+        /// Yields the payload, or returns the failure to the caller.
+        Propagate,
+
+        /// Unwrap operator (`!!`).
+        ///
+        /// Yields the payload, or panics.
+        Unwrap,
     };
 
     /** @brief Represents a postfix operation expression.

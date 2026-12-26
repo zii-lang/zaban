@@ -35,6 +35,14 @@ namespace Z::Zaban::AST {
         LetDecl,
         /// Several declarators sharing one declaration's specifiers.
         GroupDecl,
+        /// A trait: a named list of function signatures and associated types.
+        TraitDecl,
+        /// The implementation of a trait for one type.
+        EnforceDecl,
+        /// An import that binds a name from another module.
+        UseDecl,
+        /// A function listed in a signature file, without a body.
+        SignatureDecl,
     };
 
     /** @brief Base interface for declaration AST nodes.
@@ -44,12 +52,24 @@ namespace Z::Zaban::AST {
      */
     template<typename OffsetType = std::size_t>
     class DeclarationNode : public Node<OffsetType> {
+       private:
+        bool m_is_public = false;
+
        public:
         /** @brief Virtual destructor for derived declaration nodes. */
         virtual ~DeclarationNode() = default;
 
         /** @brief Returns the declaration kind. */
         virtual DeclarationKind kind() const = 0;
+
+        /** @brief Returns whether other modules can see this declaration. */
+        bool is_public() const {
+            return this->m_is_public;
+        }
+
+        void set_public(bool is_public) {
+            this->m_is_public = is_public;
+        }
 
         NodeKind node_kind() const override {
             return NodeKind::Declaration;

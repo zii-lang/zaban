@@ -23,6 +23,7 @@ namespace Z::Zaban::Langs::ZLang {
         ErrorUnterminatedComment,
         ErrorInvalidCharacter,
         ErrorInvalidEscapeSequence,
+        ErrorInvalidCharLiteral,
         ErrorUnexpectedEndOfFile,
         ErrorIncompleteBinaryNumber,
         ErrorIncompleteOctalNumber,
@@ -80,6 +81,13 @@ namespace Z::Zaban::Langs::ZLang {
        public:
         std::vector<ZLexerDiagnostic> all() {
             return this->_diag_vector;
+        }
+
+        /// Drops what was reported at or after `offset`.
+        void drop_from(std::size_t offset) {
+            std::erase_if(this->_diag_vector, [offset](const auto& diagnostic) {
+                return diagnostic.range().begin >= offset;
+            });
         }
     };
 }  // namespace Z::Zaban::Langs::ZLang

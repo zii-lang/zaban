@@ -6,6 +6,9 @@ namespace Z::Zaban::AST::ZLang {
     enum class ExpressionKind {
         Invalid,
         Conditional,
+        Path,
+        Turbofish,
+        StructLiteral,
     };
 
     template<typename OffsetType = std::size_t>

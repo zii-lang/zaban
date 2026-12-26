@@ -33,53 +33,31 @@ namespace Z::Zaban::Langs::ZLang {
     }
 
     static ScanResult continue_line_comment(ZLexer& lexer) {
-        const auto start = lexer.get_offset();
-
+        // The newline itself is ordinary whitespace.
         while (const auto* p = lexer.peek()) {
-            const auto* next = lexer.peek(1);
-
-            std::size_t newline_count;
-            if (Lex::ScanUtil::is_newline_seq(*p, next ? *next : 0,
-                                              &newline_count)) {
-                lexer.advance(newline_count);
-                break;
-            }
-
+            if (Lex::CharUtil::is_linefeed(*p)) break;
             lexer.advance();
         }
 
-        if (lexer.get_offset() == start) {
-            // Nothing continued the line comment.
-            lexer.set_state(ZLexerInternalState::Normal);
-            return ScanResult::Scanned;
-        }
-
+        lexer.quote_progress().in_line_comment = lexer.eob();
         lexer.set_state(ZLexerInternalState::Normal);
         return ScanResult::Scanned;
     }
 
     static ScanResult continue_block_comment(ZLexer& lexer) {
-        const auto start = lexer.get_offset();
+        auto& after_star = lexer.quote_progress().after_star;
 
         while (const auto* p = lexer.peek()) {
-            const auto* next = lexer.peek(1);
+            const char c = *p;
+            lexer.advance();
 
-            if (*p == '*' && next != nullptr && *next == '/') {
-                lexer.advance(2);
+            if (after_star && c == '/') {
                 lexer.set_state(ZLexerInternalState::Normal);
                 return ScanResult::Scanned;
             }
-
-            lexer.advance();
+            after_star = c == '*';
         }
 
-        if (lexer.get_offset() == start) {
-            // Nothing continued the block comment.
-            lexer.set_state(ZLexerInternalState::Normal);
-            return ScanResult::Scanned;
-        }
-
-        lexer.set_state(ZLexerInternalState::BlockComment);
         return ScanResult::Incomplete;
     }
 
@@ -99,13 +77,12 @@ namespace Z::Zaban::Langs::ZLang {
     }
 
     static ScanResult continue_string(ZLexer& lexer, ZLexerPositionType start) {
-        const char quote =
-            lexer.get_state() == ZLexerInternalState::SQString ? '\'' : '"';
-
-        bool escaped = false;
+        const bool is_char = lexer.get_state() == ZLexerInternalState::SQString;
+        const char quote   = is_char ? '\'' : '"';
+        auto&      progress = lexer.quote_progress();
 
         while (const auto* p = lexer.peek()) {
-            if (escaped) {
+            if (progress.escaped) {
                 if (!is_valid_escape(*p)) {
                     lexer.report(
                         ZLexerDiagnosticKind::ErrorInvalidEscapeSequence,
@@ -113,243 +90,175 @@ namespace Z::Zaban::Langs::ZLang {
                         "Escape sequence is not recognized.");
                 }
 
-                escaped = false;
-                lexer.advance();
-                continue;
-            }
-
-            if (*p == '\\') {
-                escaped = true;
+                progress.escaped = false;
                 lexer.advance();
                 continue;
             }
 
             if (*p == quote) {
                 lexer.advance();
-                add_token(lexer, ZLexerTokenKind::String, start,
-                          lexer.get_offset());
+                add_token(
+                    lexer,
+                    is_char ? ZLexerTokenKind::Char : ZLexerTokenKind::String,
+                    start, lexer.get_offset());
+
+                // '' is the empty char. Whether the one character fits a
+                // single byte ('é' does not) is a static check.
+                if (is_char && progress.characters > 1) {
+                    lexer.report(ZLexerDiagnosticKind::ErrorInvalidCharLiteral,
+                                 {start, lexer.get_offset()},
+                                 "Char literal holds more than one character.");
+                }
                 lexer.set_state(ZLexerInternalState::Normal);
                 return ScanResult::Scanned;
             }
 
+            // UTF-8 continuation bytes belong to the character before them.
+            if ((static_cast<unsigned char>(*p) & 0xC0) != 0x80) {
+                ++progress.characters;
+            }
+
+            progress.escaped = *p == '\\';
             lexer.advance();
         }
-
-        lexer.set_state(quote == '\'' ? ZLexerInternalState::SQString
-                                      : ZLexerInternalState::DQString);
 
         return ScanResult::Incomplete;
     }
 
-    static ScanResult continue_number(ZLexer& lexer, ZLexerPositionType start) {
-        auto add_error = [&lexer, start](ZLexerDiagnosticKind kind,
-                                         std::string_view     reason) {
-            lexer.report(kind, {start, lexer.get_offset()}, reason);
-        };
+    static bool is_digit_of(ZLexerInternalState state, const char ch) {
+        switch (state) {
+            case ZLexerInternalState::HexNumber:
+                return Lex::CharUtil::is_hex_digit(ch);
+            case ZLexerInternalState::OctNumber:
+                return Lex::CharUtil::is_oct_digit(ch);
+            case ZLexerInternalState::BinNumber:
+                return Lex::CharUtil::is_bin_digit(ch);
+            default:
+                return Lex::CharUtil::is_digit(ch);
+        }
+    }
 
+    /// Consumes the digits of the current state. Returns how many there were.
+    static std::size_t skip_digits(ZLexer& lexer) {
+        std::size_t count = 0;
         while (const auto* p = lexer.peek()) {
-            const auto state = lexer.get_state();
-
-            switch (state) {
-                case ZLexerInternalState::STATE_NumStart:
-                    if (Lex::CharUtil::is_digit(*p)) {
-                        lexer.set_state(ZLexerInternalState::Number);
-                        lexer.advance();
-                        continue;
-                    }
-
-                    if (*p == '.') {
-                        lexer.set_state(ZLexerInternalState::FloatNumber);
-                        lexer.advance();
-                        continue;
-                    }
-
-                    break;
-
-                case ZLexerInternalState::ZeroStart:
-                    if (*p == 'x' || *p == 'X') {
-                        lexer.set_state(ZLexerInternalState::HexNumber);
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(
-                                ZLexerDiagnosticKind::ErrorIncompleteHexNumber,
-                                _("Hexadecimal number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    if (*p == 'o' || *p == 'O') {
-                        lexer.set_state(ZLexerInternalState::OctNumber);
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(ZLexerDiagnosticKind::
-                                          ErrorIncompleteOctalNumber,
-                                      _("Octal number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    if (*p == 'b' || *p == 'B') {
-                        lexer.set_state(ZLexerInternalState::BinNumber);
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(ZLexerDiagnosticKind::
-                                          ErrorIncompleteBinaryNumber,
-                                      _("Binary number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    if (Lex::CharUtil::is_digit(*p)) {
-                        lexer.set_state(ZLexerInternalState::Number);
-                        lexer.advance();
-                        continue;
-                    }
-
-                    if (*p == '.') {
-                        lexer.set_state(ZLexerInternalState::FloatNumber);
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(ZLexerDiagnosticKind::
-                                          ErrorIncompleteFloatNumber,
-                                      _("Float number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    break;
-
-                case ZLexerInternalState::HexNumber:
-                    if (Lex::CharUtil::is_hex_digit(*p)) {
-                        lexer.advance();
-                        continue;
-                    } else if (Lex::CharUtil::is_whitespace(*p) ||
-                               Lex::CharUtil::is_linefeed(*p)) {
-                        lexer.set_state(ZLexerInternalState::Normal);
-                        return ScanResult::Scanned;
-                    } else {
-                        add_error(ZLexerDiagnosticKind::ErrorInvalidCharacter,
-                                  _("Invalid hexedecimal "
-                                    "character."));
-                        return ScanResult::Error;
-                    }
-                    break;
-
-                case ZLexerInternalState::OctNumber:
-                    if (Lex::CharUtil::is_oct_digit(*p)) {
-                        lexer.advance();
-                        continue;
-                    } else if (Lex::CharUtil::is_whitespace(*p) ||
-                               Lex::CharUtil::is_linefeed(*p)) {
-                        lexer.set_state(ZLexerInternalState::Normal);
-                        return ScanResult::Scanned;
-                    } else {
-                        add_error(ZLexerDiagnosticKind::ErrorInvalidCharacter,
-                                  _("Invalid octal character."));
-                        return ScanResult::Error;
-                    }
-                    break;
-
-                case ZLexerInternalState::BinNumber:
-                    if (*p == '0' || *p == '1') {
-                        lexer.advance();
-                        continue;
-                    } else if (Lex::CharUtil::is_whitespace(*p) ||
-                               Lex::CharUtil::is_linefeed(*p)) {
-                        lexer.set_state(ZLexerInternalState::Normal);
-                        return ScanResult::Scanned;
-                    } else {
-                        add_error(ZLexerDiagnosticKind::ErrorInvalidCharacter,
-                                  _("Invalid binary character."));
-                        return ScanResult::Error;
-                    }
-                    break;
-
-                case ZLexerInternalState::Number:
-                    if (Lex::CharUtil::is_digit(*p)) {
-                        lexer.advance();
-                        continue;
-                    }
-
-                    if (*p == '.') {
-                        lexer.set_state(ZLexerInternalState::FloatNumber);
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(ZLexerDiagnosticKind::
-                                          ErrorIncompleteFloatNumber,
-                                      _("Float number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    if (*p == 'e' || *p == 'E') {
-                        lexer.set_state(ZLexerInternalState::ScientificNumber);
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(ZLexerDiagnosticKind::
-                                          ErrorIncompleteScientificNumber,
-                                      _("Scientific number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    break;
-
-                case ZLexerInternalState::FloatNumber:
-                    if (Lex::CharUtil::is_digit(*p)) {
-                        lexer.advance();
-                        continue;
-                    }
-
-                    if (*p == 'e' || *p == 'E') {
-                        lexer.set_state(ZLexerInternalState::ScientificNumber);
-                        lexer.advance();
-                        continue;
-                    }
-
-                    break;
-
-                case ZLexerInternalState::ScientificNumber:
-                    if (Lex::CharUtil::is_digit(*p)) {
-                        lexer.advance();
-                        continue;
-                    }
-
-                    if (*p == '+' || *p == '-') {
-                        lexer.advance();
-                        if (lexer.peek() == nullptr) {
-                            add_error(ZLexerDiagnosticKind::
-                                          ErrorIncompleteScientificNumber,
-                                      _("Scientific number is not complete."));
-                            return ScanResult::Incomplete;
-                        }
-                        continue;
-                    }
-
-                    break;
-
-                default:
-                    break;
-            }
-
-            break;
+            if (!is_digit_of(lexer.get_state(), *p)) break;
+            lexer.advance();
+            ++count;
         }
+        return count;
+    }
 
-        if (lexer.get_offset() == start) {
-            lexer.set_state(ZLexerInternalState::Normal);
-            return ScanResult::Scanned;
-        }
-
+    static ScanResult finish_number(ZLexer& lexer, ZLexerPositionType start) {
         add_token(lexer, ZLexerTokenKind::Numeric, start, lexer.get_offset());
-
         lexer.set_state(ZLexerInternalState::Normal);
         return ScanResult::Scanned;
+    }
+
+    /// Swallows the rest of a malformed number, so that '0b102' is one bad
+    /// token rather than '0b10' followed by a stray '2'.
+    static ScanResult finish_bad_number(ZLexer& lexer, ZLexerPositionType start,
+                                        ZLexerDiagnosticKind kind,
+                                        std::string_view     reason) {
+        while (const auto* p = lexer.peek()) {
+            if (!is_identifier_continue(*p)) break;
+            lexer.advance();
+        }
+        lexer.report(kind, {start, lexer.get_offset()}, reason);
+        finish_number(lexer, start);
+        return ScanResult::Error;
+    }
+
+    /// The digits after '0x', '0o', '0b' or an exponent marker. At least one
+    /// is required.
+    static ScanResult continue_required_digits(ZLexer&            lexer,
+                                               ZLexerPositionType start) {
+        const auto state = lexer.get_state();
+
+        if (skip_digits(lexer) == 0) {
+            if (lexer.eob()) {
+                // The next buffer may hold the digits.
+                return ScanResult::Incomplete;
+            }
+            const auto* p = lexer.peek();
+            if (is_identifier_continue(*p)) {
+                return finish_bad_number(
+                    lexer, start, ZLexerDiagnosticKind::ErrorInvalidCharacter,
+                    "Invalid digit in number.");
+            }
+            return finish_bad_number(lexer, start,
+                                     incomplete_number_kind(state),
+                                     incomplete_number_reason(state));
+        }
+
+        const auto* p = lexer.peek();
+        if (state != ZLexerInternalState::ScientificNumber && p != nullptr &&
+            is_identifier_continue(*p)) {
+            return finish_bad_number(
+                lexer, start, ZLexerDiagnosticKind::ErrorInvalidCharacter,
+                "Invalid digit in number.");
+        }
+        return finish_number(lexer, start);
+    }
+
+    static ScanResult continue_exponent(ZLexer&            lexer,
+                                        ZLexerPositionType start) {
+        const auto* p = lexer.peek();
+        if (p != nullptr && (*p == '+' || *p == '-')) {
+            lexer.advance();
+        }
+        return continue_required_digits(lexer, start);
+    }
+
+    static ScanResult continue_number(ZLexer& lexer, ZLexerPositionType start) {
+        if (lexer.get_state() == ZLexerInternalState::ZeroStart) {
+            const auto* p = lexer.peek();
+            const char  c = p != nullptr ? *p : '\0';
+
+            if (c == 'x' || c == 'X') {
+                lexer.set_state(ZLexerInternalState::HexNumber);
+                lexer.advance();
+            } else if (c == 'o' || c == 'O') {
+                lexer.set_state(ZLexerInternalState::OctNumber);
+                lexer.advance();
+            } else if (c == 'b' || c == 'B') {
+                lexer.set_state(ZLexerInternalState::BinNumber);
+                lexer.advance();
+            } else {
+                lexer.set_state(ZLexerInternalState::Number);
+            }
+        }
+
+        switch (lexer.get_state()) {
+            case ZLexerInternalState::HexNumber:
+            case ZLexerInternalState::OctNumber:
+            case ZLexerInternalState::BinNumber:
+                return continue_required_digits(lexer, start);
+            case ZLexerInternalState::ScientificNumber:
+                return continue_exponent(lexer, start);
+            default:
+                break;
+        }
+
+        skip_digits(lexer);
+
+        const auto* p = lexer.peek();
+        if (p != nullptr && *p == '.' &&
+            lexer.get_state() != ZLexerInternalState::FloatNumber) {
+            // The digits after the point are optional: '1.' is a float.
+            lexer.set_state(ZLexerInternalState::FloatNumber);
+            lexer.advance();
+            skip_digits(lexer);
+            p = lexer.peek();
+        }
+
+        if (p != nullptr && (*p == 'e' || *p == 'E')) {
+            lexer.set_state(ZLexerInternalState::ScientificNumber);
+            lexer.advance();
+            return continue_exponent(lexer, start);
+        }
+
+        return finish_number(lexer, start);
     }
 
     ScanResult ZLexer::scan_fix(ZLexerPositionType start) {

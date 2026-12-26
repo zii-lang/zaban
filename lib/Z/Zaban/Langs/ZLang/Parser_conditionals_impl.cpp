@@ -1,707 +1,353 @@
-#include <Z/Zaban/Config.hpp>
-#include <Z/Zaban/Langs/ZLang/Parser.hpp>
-
-// Internal
-#include <Z/Zaban/AST/Condition.hpp>
-#include <Z/Zaban/AST/Expression.hpp>
+#include <Z/Zaban/AST/Atomics/Literal.hpp>
+#include <Z/Zaban/AST/Expressions/GroupExpression.hpp>
+#include <Z/Zaban/AST/Expressions/PrimaryExpression.hpp>
 #include <Z/Zaban/Langs/ZLang/AST/Condition.hpp>
-#include <Z/Zaban/Langs/ZLang/AST/ElseClause.hpp>
 #include <Z/Zaban/Langs/ZLang/AST/Expressions/IfExpression.hpp>
 #include <Z/Zaban/Langs/ZLang/AST/Expressions/LoopExpression.hpp>
 #include <Z/Zaban/Langs/ZLang/AST/HeaderConditions.hpp>
-#include <Z/Zaban/Langs/ZLang/AST/WhenClause.hpp>
+#include <Z/Zaban/Langs/ZLang/Parser.hpp>
 
 namespace Z::Zaban::Langs::ZLang {
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_grouped_condition()
-        const {
-        auto token = m_stream.peek();
-        if (!token || token->kind != TokenKind::LParen) {
-            return nullptr;
-        }
+    namespace ZExpressions = AST::ZLang::Expressions;
 
-        auto begin = token->range.begin;
+    using ConditionCombinator =
+        AST::ZLang::ConditionCombinatorNode<ZOffsetType>;
+    using CombinatorOperator = AST::ZLang::ConditionCombinatorOperator;
+    using ExpressionCondition =
+        AST::ZLang::ExpressionConditionNode<ZOffsetType>;
 
-        m_stream.advance();  // consume '('
-
-        auto condition = parse_condition();
-
-        if (!condition) {
-            return nullptr;
-        }
-
-        token = m_stream.peek();
-
-        if (!token || token->kind != TokenKind::RParen) {
-            return nullptr;
-        }
-
-        auto end = token->range.end;
-        m_stream.advance();  // consume ')'
-
-        // We can return condition here but we want to preserve the inner
-        // condition start and end location.
-        AST::ZLang::GroupConditionNode<ZOffsetType> grouped_condition(
-            condition);
-        grouped_condition.set_location(OffsetRange<ZOffsetType>(begin, end));
-
-        return grouped_condition.as_ptr();
-    }
-
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_function_condition()
-        const {
-        auto token = this->m_stream.peek();
-        if (!token) ZABAN_UNLIKELY {
-                return nullptr;
-            }
-        auto start_location = token->range.begin;
-
-        if (token->kind != TokenKind::LBrak) {
-            // TODO: report error we use [ as start of function condition.
-            return nullptr;
-        }
-        this->m_stream.advance();
-        token = this->m_stream.peek();
-        if (!token) {
-            // TODO: report error incomplete function condition.
-            return nullptr;
-        }
-
-        if (token->kind == TokenKind::RBrak) {
-            // PassAll
-
-            this->m_stream.advance();
-            auto id = this->parse_identifier_atomic();
-            if (!id) {
-                // TODO: report error we need a function name for pass-all
-                // function condition.
-                return nullptr;
-            }
-
-            AST::ZLang::PassAllConditionNode<ZOffsetType> condition(id);
-            condition.set_location(
-                OffsetRange<ZOffsetType>(start_location, id->location().end));
-            return condition.as_ptr();
-        }
-
-        std::vector<AST::Expression<ZOffsetType>> indices{};
-        while (true) {
-            if (this->m_stream.end()) {
-                // TODO: report eof
-                return nullptr;
-            }
-
-            auto expr = this->parse_expression();
-            if (!expr) {
-                // TODO: report error.
-                return nullptr;
-            }
-            indices.emplace_back(std::move(expr));
-            token = this->m_stream.peek();
-            if (!token) {
-                // TODO: report error.
-                return nullptr;
-            }
-
-            if (token->kind != TokenKind::RBrak) {
-                if (token->kind != TokenKind::Comma) ZABAN_UNLIKELY {
-                        // TODO: report error we need comma between expressions.
-                        return nullptr;
-                    }
-                this->m_stream.advance();  // consume ","
-                continue;
-            }
-            // we have "]"
-            this->m_stream.advance();  // consume "]"
-            break;
-        }
-
-        auto id = this->parse_identifier_atomic();
-        if (!id) {
-            // TODO: report error.
-            return nullptr;
-        }
-
-        AST::ZLang::IndexedConditionNode<ZOffsetType> condition_node(id,
-                                                                     indices);
-        condition_node.set_location(
-            OffsetRange<ZOffsetType>(start_location, id->location().end));
-        return condition_node.as_ptr();
-    }
-
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_half_condition() const {
-        auto token = this->m_stream.peek();
-        if (!token) ZABAN_UNLIKELY {
-                // report error, we already checked this.
-                return nullptr;
-            }
-
-        AST::BooleanOperator op = AST::BooleanOperator::Eq;
-
-        switch (token->kind) {
-            case TokenKind::EqualEqual:
-                op = AST::BooleanOperator::Eq;
-                break;
-            case TokenKind::ExclamEqual:
-                op = AST::BooleanOperator::Neq;
-                break;
-            case TokenKind::Lesser:
-                op = AST::BooleanOperator::Lt;
-                break;
-            case TokenKind::LesserEqual:
-                op = AST::BooleanOperator::Lte;
-                break;
-            case TokenKind::Greater:
-                op = AST::BooleanOperator::Gt;
-                break;
-            case TokenKind::GreaterEqual:
-                op = AST::BooleanOperator::Gte;
-                break;
+    static std::optional<AST::BooleanOperator> comparison_operator(
+        ZTokenKind kind) {
+        switch (kind) {
+            case ZTokenKind::EqualEqual:
+                return AST::BooleanOperator::Eq;
+            case ZTokenKind::ExclamEqual:
+                return AST::BooleanOperator::Neq;
+            case ZTokenKind::Lesser:
+                return AST::BooleanOperator::Lt;
+            case ZTokenKind::LesserEqual:
+                return AST::BooleanOperator::Lte;
+            case ZTokenKind::Greater:
+                return AST::BooleanOperator::Gt;
+            case ZTokenKind::GreaterEqual:
+                return AST::BooleanOperator::Gte;
             default:
-                // TODO: report error unknown half condition operator.
-                return nullptr;
+                return std::nullopt;
         }
-        this->m_stream.advance();
-
-        auto expr = this->parse_expression();
-        if (!expr) {
-            // TODO: report error need expression after operator of
-            // half-condition.
-            return nullptr;
-        }
-
-        AST::ZLang::HalfCondition<ZOffsetType> half_condition(op, expr);
-        half_condition.set_location(
-            OffsetRange<ZOffsetType>(token->range.begin, expr->location().end));
-
-        return half_condition.as_ptr();
     }
 
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_primary_condition()
-        const {
-        auto token = this->m_stream.peek();
-        if (!token) {
-            // TODO: report error.
-            return nullptr;
+    ZExpression ZParser::parse_conditional() {
+        const auto begin   = this->here().begin;
+        const bool is_loop = this->at(ZTokenKind::Loop);
+        this->take();  // consume 'if' or 'loop'
+
+        const auto close = is_loop ? ZTokenKind::EndLoop : ZTokenKind::EndIf;
+        const std::string_view close_reason =
+            is_loop ? "Expected 'endloop'." : "Expected 'endif'.";
+
+        const auto finish = [&](auto&&... parts) -> ZExpression {
+            if (is_loop) {
+                return this
+                    ->make<ZExpressions::LoopExpressionNode<ZOffsetType>>(
+                        begin, std::forward<decltype(parts)>(parts)...);
+            }
+            return this->make<ZExpressions::IfExpressionNode<ZOffsetType>>(
+                begin, std::forward<decltype(parts)>(parts)...);
+        };
+
+        if (this->at(ZTokenKind::Else) || this->at(close)) {
+            return this->fail(ZParserDiagnosticKind::ErrorMissingWhen,
+                              "Expected a condition or a 'when' clause.");
         }
 
-        switch (token->kind) {
-            case TokenKind::EqualEqual:
-            case TokenKind::ExclamEqual:
-            case TokenKind::Lesser:
-            case TokenKind::LesserEqual:
-            case TokenKind::Greater:
-            case TokenKind::GreaterEqual:
-                return this->parse_half_condition();
-            case TokenKind::LBrak:
-                return this->parse_function_condition();
-            case TokenKind::LParen:
-                return this->parse_grouped_condition();
-            default:
-                auto expr = this->parse_expression();
-                if (!expr) {
-                    // TODO: report error there should be an expression.
+        AST::ZLang::HeaderConditions<ZOffsetType> headers;
+
+        if (!this->at(ZTokenKind::When)) {
+            const auto headers_begin = this->here().begin;
+            auto       first         = this->parse_expression();
+            if (first == nullptr) return nullptr;
+
+            if (this->at(ZTokenKind::Is) || this->at(ZTokenKind::EqualBig)) {
+                ZPattern pattern;
+                if (this->accept(ZTokenKind::Is)) {
+                    pattern = this->parse_pattern();
+                    if (pattern == nullptr) return nullptr;
+                }
+                if (!this->expect(ZTokenKind::EqualBig,
+                                  "Expected '=>' after the condition.")) {
                     return nullptr;
                 }
-                AST::ZLang::ExpressionConditionNode<ZOffsetType> node(
-                    std::move(expr));
-                node.set_location(expr->location());
-                return node.as_ptr();
-        }
-        return nullptr;
-    }
-
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_and_condition() const {
-        auto lhs = parse_primary_condition();
-
-        if (!lhs) {
-            return nullptr;
-        }
-
-        while (m_stream.match(TokenKind::And)) {
-            auto rhs = parse_primary_condition();
-
-            if (!rhs) {
-                return nullptr;
+                auto body = this->parse_statement();
+                if (body == nullptr) return nullptr;
+                auto otherwise = this->parse_optional_else();
+                if (!otherwise || !this->expect(close, close_reason)) {
+                    return nullptr;
+                }
+                return finish(
+                    ZExpressions::ShortForm<ZOffsetType>{
+                        std::move(first), std::move(pattern), std::move(body)},
+                    std::move(*otherwise));
             }
 
-            AST::ZLang::ConditionCombinatorNode<ZOffsetType> node(
-                lhs, AST::ZLang::ConditionCombinatorOperator::And, rhs);
-            node.set_location(OffsetRange<ZOffsetType>(lhs->location().begin,
-                                                       rhs->location().end));
-            lhs = node.as_ptr();
-        }
-
-        return lhs;
-    }
-
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_or_condition() const {
-        auto lhs = this->parse_and_condition();
-
-        if (!lhs) {
-            return nullptr;
-        }
-
-        while (this->m_stream.match(TokenKind::Or)) {
-            auto rhs = parse_and_condition();
-
-            AST::ZLang::ConditionCombinatorNode<ZOffsetType> node(
-                lhs, AST::ZLang::ConditionCombinatorOperator::Or, rhs);
-            node.set_location(OffsetRange<ZOffsetType>(lhs->location().begin,
-                                                       rhs->location().end));
-            lhs = node.as_ptr();
-        }
-
-        return lhs;
-    }
-
-    AST::ZLang::Condition<ZOffsetType> ZParser::parse_condition() const {
-        return this->parse_or_condition();
-    }
-
-    AST::ZLang::ElseClause<ZOffsetType> ZParser::parse_else_clause() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != TokenKind::Else) ZABAN_UNLIKELY {
-                return nullptr;
+            std::vector<ZExpression> list{std::move(first)};
+            while (this->accept(ZTokenKind::Comma)) {
+                auto header = this->parse_expression();
+                if (header == nullptr) return nullptr;
+                list.push_back(std::move(header));
             }
-        auto begin_location = token->range.begin;
-        this->m_stream.advance();
+            headers = this->make<AST::ZLang::HeaderConditionsNode<ZOffsetType>>(
+                headers_begin, std::move(list));
 
-        if (!this->m_stream.match(TokenKind::EqualBig)) {
-            // TODO: report require => after else.
-            return nullptr;
+            if (!this->at(ZTokenKind::When)) {
+                return this->fail(ZParserDiagnosticKind::ErrorMissingWhen,
+                                  "Expected '=>', ',' or 'when' after the "
+                                  "condition.");
+            }
         }
 
-        auto statement = this->parse_statement();
-        if (!statement) {
-            // TODO: report required statement after else.
-            return nullptr;
+        std::vector<AST::ZLang::WhenClause<ZOffsetType>> whens;
+        while (this->at(ZTokenKind::When)) {
+            auto when = this->parse_when_clause();
+            if (when == nullptr) return nullptr;
+            whens.push_back(std::move(when));
         }
 
-        AST::ZLang::ElseNode<ZOffsetType> else_node(std::move(statement));
-        else_node.set_location(OffsetRange<ZOffsetType>(
-            begin_location, statement->location().end));
-
-        return else_node.as_ptr();
+        auto otherwise = this->parse_optional_else();
+        if (!otherwise || !this->expect(close, close_reason)) return nullptr;
+        return finish(std::move(headers), std::move(whens),
+                      std::move(*otherwise));
     }
 
-    AST::ZLang::WhenClause<ZOffsetType> ZParser::parse_when_clause() const {
-        auto token = this->m_stream.peek();
-        if (!token || token->kind != TokenKind::When) ZABAN_UNLIKELY {
-                return nullptr;
-            }
+    /// nullopt is a failure. A missing clause is a nullptr.
+    std::optional<AST::ZLang::ElseClause<ZOffsetType>>
+    ZParser::parse_optional_else() {
+        const auto begin = this->here().begin;
+        if (!this->accept(ZTokenKind::Else)) {
+            return AST::ZLang::ElseClause<ZOffsetType>{};
+        }
 
-        auto begin_location = token->range.begin;
-        this->m_stream.advance();  // consume "when"
+        if (!this->expect(ZTokenKind::EqualBig,
+                          "Expected '=>' after 'else'.")) {
+            return std::nullopt;
+        }
+        auto body = this->parse_statement();
+        if (body == nullptr) return std::nullopt;
+        return this->make<AST::ZLang::ElseNode<ZOffsetType>>(begin,
+                                                             std::move(body));
+    }
 
-        const bool has_all = this->m_stream.match(TokenKind::All);
+    AST::ZLang::WhenClause<ZOffsetType> ZParser::parse_when_clause() {
+        const auto begin = this->here().begin;
+        this->take();  // consume 'when'
+        const bool is_independent = this->accept(ZTokenKind::All);
 
         auto condition = this->parse_condition();
-        if (!condition) {
-            // TODO: report error required condition.
+        if (condition == nullptr ||
+            !this->expect(ZTokenKind::EqualBig,
+                          "Expected '=>' after the condition.")) {
             return nullptr;
         }
+        auto body = this->parse_statement();
+        if (body == nullptr) return nullptr;
 
-        if (!this->m_stream.match(TokenKind::EqualBig)) {
-            // TODO: required => after condition.
-            return nullptr;
-        }
-
-        auto statement = this->parse_statement();
-        if (!statement) {
-            // TODO: report no statement error.
-            return nullptr;
-        }
-
-        AST::ZLang::WhenNode<ZOffsetType> when_node(
-            has_all, std::move(condition), std::move(statement));
-
-        when_node.set_location(OffsetRange<ZOffsetType>(
-            begin_location, statement->location().end));
-
-        return when_node.as_ptr();
+        return this->make<AST::ZLang::WhenNode<ZOffsetType>>(
+            begin, is_independent, std::move(condition), std::move(body));
     }
 
-    Zaban::AST::Expression<ZOffsetType> ZParser::parse_if() const {
-        auto token = this->m_stream.peek();
+    ZCondition ZParser::parse_condition(bool after_paren) {
+        const NestingScope nesting(*this);
+        if (!nesting) return nullptr;
 
-        if (!token || token->kind != TokenKind::If) {
-            // TODO: report expected "if".
-            return nullptr;
+        const auto begin = this->here().begin;
+        auto       left  = this->parse_and_condition(after_paren);
+
+        while (left != nullptr && this->accept(ZTokenKind::Or)) {
+            auto right = this->parse_and_condition(false);
+            if (right == nullptr) return nullptr;
+            left = this->make<ConditionCombinator>(begin, std::move(left),
+                                                   CombinatorOperator::Or,
+                                                   std::move(right));
         }
-
-        const auto begin_location = token->range.begin;
-
-        this->m_stream.advance();  // consume "if"
-
-        token = this->m_stream.peek();
-
-        if (!token) {
-            // TODO: report unexpected EOF.
-            return nullptr;
-        }
-
-        AST::ZLang::HeaderConditions<ZOffsetType> headers     = nullptr;
-        AST::ZLang::ElseClause<ZOffsetType>       else_clause = nullptr;
-
-        if (token->kind != TokenKind::When) {
-            auto expression = this->parse_expression();
-
-            if (!expression) {
-                // TODO: report expected expression/header.
-                return nullptr;
-            }
-
-            token = this->m_stream.peek();
-
-            if (!token) {
-                // TODO: report unexpected EOF.
-                return nullptr;
-            }
-
-            // -----------------------------------------------------
-            // Short-form if:
-            //
-            // if expression => statement
-            // else => statement
-            // endif
-            // -----------------------------------------------------
-
-            if (token->kind == TokenKind::EqualBig) {
-                this->m_stream.advance();
-
-                auto statement = this->parse_statement();
-
-                if (!statement) {
-                    // TODO: report expected statement.
-                    return nullptr;
-                }
-
-                token = this->m_stream.peek();
-
-                if (!token) {
-                    // TODO: report unexpected EOF.
-                    return nullptr;
-                }
-
-                if (token->kind == TokenKind::Else) {
-                    else_clause = this->parse_else_clause();
-
-                    if (!else_clause) {
-                        return nullptr;
-                    }
-                }
-
-                token = this->m_stream.peek();
-
-                if (!token || token->kind != TokenKind::EndIf) {
-                    // TODO: report expected "endif".
-                    return nullptr;
-                }
-
-                const auto end_location = token->range.end;
-
-                this->m_stream.advance();  // consume "endif"
-
-                AST::ZLang::Expressions::IfExpressionNode<ZOffsetType> node(
-                    std::move(expression), std::move(else_clause));
-
-                node.set_location(
-                    OffsetRange<ZOffsetType>(begin_location, end_location));
-
-                return node.as_ptr();
-            }
-
-            // -----------------------------------------------------
-            // Header conditions:
-            //
-            // if header1, header2
-            //     when condition => statement
-            // endif
-            // -----------------------------------------------------
-
-            std::vector<AST::Expression<ZOffsetType>> v_header{};
-
-            v_header.emplace_back(std::move(expression));
-
-            while (token->kind == TokenKind::Comma) {
-                this->m_stream.advance();  // consume ","
-
-                auto header_expr = this->parse_expression();
-
-                if (!header_expr) {
-                    // TODO: report expected header expression.
-                    return nullptr;
-                }
-
-                v_header.emplace_back(std::move(header_expr));
-
-                token = this->m_stream.peek();
-
-                if (!token) {
-                    // TODO: report unexpected EOF.
-                    return nullptr;
-                }
-            }
-
-            if (token->kind != TokenKind::When) {
-                // TODO: report expected "when" after headers.
-                return nullptr;
-            }
-
-            AST::ZLang::HeaderConditionsNode<ZOffsetType> headers_node(
-                std::move(v_header));
-
-            headers = headers_node.as_ptr();
-        }
-
-        std::vector<AST::ZLang::WhenClause<ZOffsetType>> whens{};
-
-        while (true) {
-            token = this->m_stream.peek();
-
-            if (!token) {
-                // TODO: report unexpected EOF.
-                return nullptr;
-            }
-
-            if (token->kind != TokenKind::When) {
-                break;
-            }
-
-            auto when_clause = this->parse_when_clause();
-
-            if (!when_clause) {
-                // TODO: report invalid when clause.
-                return nullptr;
-            }
-
-            whens.emplace_back(std::move(when_clause));
-        }
-
-        token = this->m_stream.peek();
-
-        if (!token) {
-            // TODO: report unexpected EOF.
-            return nullptr;
-        }
-
-        if (token->kind == TokenKind::Else) {
-            else_clause = this->parse_else_clause();
-
-            if (!else_clause) {
-                return nullptr;
-            }
-        }
-
-        token = this->m_stream.peek();
-
-        if (!token || token->kind != TokenKind::EndIf) {
-            // TODO: report expected "endif".
-            return nullptr;
-        }
-
-        const auto end_location = token->range.end;
-
-        this->m_stream.advance();  // consume "endif"
-
-        AST::ZLang::Expressions::IfExpressionNode<ZOffsetType> node(
-            std::move(headers), std::move(whens), std::move(else_clause));
-
-        node.set_location(
-            OffsetRange<ZOffsetType>(begin_location, end_location));
-
-        return node.as_ptr();
+        return left;
     }
 
-    Zaban::AST::Expression<ZOffsetType> ZParser::parse_loop() const {
-        auto token = this->m_stream.peek();
+    ZCondition ZParser::parse_and_condition(bool after_paren) {
+        const auto begin = this->here().begin;
+        auto       left  = this->parse_primary_condition(after_paren);
 
-        if (!token || token->kind != TokenKind::Loop) {
-            // TODO: report expected "loop".
+        while (left != nullptr && this->accept(ZTokenKind::And)) {
+            auto right = this->parse_primary_condition(false);
+            if (right == nullptr) return nullptr;
+            left = this->make<ConditionCombinator>(begin, std::move(left),
+                                                   CombinatorOperator::And,
+                                                   std::move(right));
+        }
+        return left;
+    }
+
+    ZCondition ZParser::parse_primary_condition(bool after_paren) {
+        const auto begin = this->here().begin;
+
+        if (comparison_operator(this->kind())) {
+            auto comparison = this->parse_condition_comparison();
+            if (!comparison) return nullptr;
+            return this->make<AST::ZLang::HalfCondition<ZOffsetType>>(
+                begin, std::move(*comparison));
+        }
+
+        switch (this->kind()) {
+            case ZTokenKind::LParen:
+                return this->parse_grouped_condition();
+            case ZTokenKind::LBrak:
+                return this->parse_function_condition(after_paren);
+            case ZTokenKind::Is: {
+                this->take();
+                auto pattern = this->parse_pattern();
+                if (pattern == nullptr) return nullptr;
+                return this
+                    ->make<AST::ZLang::PatternConditionNode<ZOffsetType>>(
+                        begin, nullptr, std::move(pattern));
+            }
+            default:
+                return this->parse_expression_condition();
+        }
+    }
+
+    /// `expression [ "is" pattern ]`
+    ZCondition ZParser::parse_expression_condition(ZExpression seed) {
+        auto expression = this->parse_expression(std::move(seed));
+        if (expression == nullptr) return nullptr;
+        const auto begin = expression->location().begin;
+
+        if (!this->accept(ZTokenKind::Is)) {
+            return this->make<ExpressionCondition>(begin,
+                                                   std::move(expression));
+        }
+
+        auto pattern = this->parse_pattern();
+        if (pattern == nullptr) return nullptr;
+        return this->make<AST::ZLang::PatternConditionNode<ZOffsetType>>(
+            begin, std::move(expression), std::move(pattern));
+    }
+
+    /// The expression that a condition consists of, or nullptr when it uses
+    /// condition syntax. `((a + 1))` is still an expression.
+    static ZExpression plain_expression(const ZCondition& condition) {
+        if (auto plain =
+                std::dynamic_pointer_cast<ExpressionCondition>(condition)) {
+            return plain->get_expression();
+        }
+
+        auto group = std::dynamic_pointer_cast<
+            AST::ZLang::GroupConditionNode<ZOffsetType>>(condition);
+        if (group == nullptr) return nullptr;
+
+        auto inner = plain_expression(group->get_inner());
+        if (inner == nullptr) return nullptr;
+
+        auto expression =
+            std::make_shared<AST::Expressions::GroupExpression<ZOffsetType>>(
+                std::move(inner));
+        expression->set_location(group->location());
+        return expression;
+    }
+
+    /// `( ... )` is a condition, but `(a + 1) == 2` is an expression that
+    /// starts with a group (D-b). Which one it is shows only after the `)`, so
+    /// a group that held a plain expression becomes the first operand of a
+    /// longer one instead of being parsed a second time.
+    ZCondition ZParser::parse_grouped_condition() {
+        const auto begin = this->here().begin;
+        this->take();  // consume '('
+
+        auto inner = this->parse_condition(true);
+        if (inner == nullptr ||
+            !this->expect(ZTokenKind::RParen,
+                          "Expected ')' after the condition.")) {
             return nullptr;
         }
 
-        const auto begin_location = token->range.begin;
-
-        this->m_stream.advance();  // consume "loop"
-
-        token = this->m_stream.peek();
-
-        if (!token) {
-            // TODO: report unexpected EOF.
-            return nullptr;
-        }
-
-        AST::ZLang::HeaderConditions<ZOffsetType> headers     = nullptr;
-        AST::ZLang::ElseClause<ZOffsetType>       else_clause = nullptr;
-
-        if (token->kind != TokenKind::When) {
-            auto expression = this->parse_expression();
-
-            if (!expression) {
-                // TODO: report expected expression/header.
-                return nullptr;
-            }
-
-            token = this->m_stream.peek();
-
-            if (!token) {
-                // TODO: report unexpected EOF.
-                return nullptr;
-            }
-
-            // -----------------------------------------------------
-            // Short-form loop:
-            //
-            // loop expression => statement
-            // else => statement
-            // endloop
-            // -----------------------------------------------------
-
-            if (token->kind == TokenKind::EqualBig) {
-                this->m_stream.advance();
-
-                auto statement = this->parse_statement();
-
-                if (!statement) {
-                    // TODO: report expected statement.
-                    return nullptr;
-                }
-
-                token = this->m_stream.peek();
-
-                if (!token) {
-                    // TODO: report unexpected EOF.
-                    return nullptr;
-                }
-
-                if (token->kind == TokenKind::Else) {
-                    else_clause = this->parse_else_clause();
-
-                    if (!else_clause) {
-                        return nullptr;
-                    }
-                }
-
-                token = this->m_stream.peek();
-
-                if (!token || token->kind != TokenKind::EndLoop) {
-                    // TODO: report expected "endloop".
-                    return nullptr;
-                }
-
-                const auto end_location = token->range.end;
-
-                this->m_stream.advance();  // consume "endloop"
-
-                AST::ZLang::Expressions::LoopExpressionNode<ZOffsetType> node(
-                    std::move(expression), std::move(else_clause));
-
-                node.set_location(
-                    OffsetRange<ZOffsetType>(begin_location, end_location));
-
-                return node.as_ptr();
-            }
-
-            // -----------------------------------------------------
-            // Header conditions:
-            //
-            // if header1, header2
-            //     when condition => statement
-            // endif
-            // -----------------------------------------------------
-
-            std::vector<AST::Expression<ZOffsetType>> v_header{};
-
-            v_header.emplace_back(std::move(expression));
-
-            while (token->kind == TokenKind::Comma) {
-                this->m_stream.advance();  // consume ","
-
-                auto header_expr = this->parse_expression();
-
-                if (!header_expr) {
-                    // TODO: report expected header expression.
-                    return nullptr;
-                }
-
-                v_header.emplace_back(std::move(header_expr));
-
-                token = this->m_stream.peek();
-
-                if (!token) {
-                    // TODO: report unexpected EOF.
-                    return nullptr;
-                }
-            }
-
-            if (token->kind != TokenKind::When) {
-                // TODO: report expected "when" after headers.
-                return nullptr;
-            }
-
-            AST::ZLang::HeaderConditionsNode<ZOffsetType> headers_node(
-                std::move(v_header));
-
-            headers = headers_node.as_ptr();
-        }
-
-        std::vector<AST::ZLang::WhenClause<ZOffsetType>> whens{};
-
-        while (true) {
-            token = this->m_stream.peek();
-
-            if (!token) {
-                // TODO: report unexpected EOF.
-                return nullptr;
-            }
-
-            if (token->kind != TokenKind::When) {
+        switch (this->kind()) {
+            // What can follow a complete condition.
+            case ZTokenKind::EqualBig:
+            case ZTokenKind::And:
+            case ZTokenKind::Or:
+            case ZTokenKind::RParen:
                 break;
+            default:
+                if (auto plain = plain_expression(inner)) {
+                    return this->parse_expression_condition(
+                        this->make<
+                            AST::Expressions::GroupExpression<ZOffsetType>>(
+                            begin, std::move(plain)));
+                }
+                break;
+        }
+
+        return this->make<AST::ZLang::GroupConditionNode<ZOffsetType>>(
+            begin, std::move(inner));
+    }
+
+    /// `[a, b] f [ == value ]`
+    ZCondition ZParser::parse_function_condition(bool after_paren) {
+        const auto begin = this->here().begin;
+
+        bool trailing_comma = false;
+        auto list           = this->parse_array_literal(&trailing_comma);
+        if (list == nullptr) return nullptr;
+
+        if (!this->at(ZTokenKind::Identifier)) {
+            if (after_paren) {
+                // `([1, 2] == x)`
+                return this->parse_expression_condition(
+                    this->make<
+                        AST::Expressions::PrimaryExpression<ZOffsetType>>(
+                        begin, std::move(list)));
             }
+            return this->fail(ZParserDiagnosticKind::ErrorArrayInCondition,
+                              "Expected a function name after ']'. Put an "
+                              "array literal in parentheses here.");
+        }
+        if (trailing_comma) {
+            return this->fail(ZParserDiagnosticKind::ErrorExpectedExpression,
+                              "The arguments of a function condition cannot "
+                              "end with a comma.");
+        }
+        auto callee = this->parse_identifier_atomic("Expected a function.");
 
-            auto when_clause = this->parse_when_clause();
-
-            if (!when_clause) {
-                // TODO: report invalid when clause.
-                return nullptr;
-            }
-
-            whens.emplace_back(std::move(when_clause));
+        std::optional<AST::ZLang::ConditionComparison<ZOffsetType>> comparison;
+        if (comparison_operator(this->kind())) {
+            comparison = this->parse_condition_comparison();
+            if (!comparison) return nullptr;
         }
 
-        token = this->m_stream.peek();
-
-        if (!token) {
-            // TODO: report unexpected EOF.
-            return nullptr;
+        auto arguments = list->cast<AST::Atomics::Literal<ZOffsetType>>()
+                             ->get<std::vector<ZExpression>>();
+        if (arguments.empty()) {
+            return this->make<AST::ZLang::PassAllConditionNode<ZOffsetType>>(
+                begin, std::move(callee), std::move(comparison));
         }
+        return this->make<AST::ZLang::ExactConditionNode<ZOffsetType>>(
+            begin, std::move(callee), std::move(arguments),
+            std::move(comparison));
+    }
 
-        if (token->kind == TokenKind::Else) {
-            else_clause = this->parse_else_clause();
+    /// `comparison_op bit_or`, at a comparison operator.
+    std::optional<AST::ZLang::ConditionComparison<ZOffsetType>>
+    ZParser::parse_condition_comparison() {
+        const auto op = comparison_operator(this->kind());
+        this->take();
 
-            if (!else_clause) {
-                return nullptr;
-            }
+        auto operand = this->parse_comparison_operand();
+        if (operand == nullptr) return std::nullopt;
+
+        if (comparison_operator(this->kind())) {
+            this->fail(ZParserDiagnosticKind::ErrorChainedComparison,
+                       "Comparisons do not chain. Combine conditions with "
+                       "'and'.");
+            return std::nullopt;
         }
-
-        token = this->m_stream.peek();
-
-        if (!token || token->kind != TokenKind::EndLoop) {
-            // TODO: report expected "endloop".
-            return nullptr;
-        }
-
-        const auto end_location = token->range.end;
-
-        this->m_stream.advance();  // consume "endloop"
-
-        AST::ZLang::Expressions::LoopExpressionNode<ZOffsetType> node(
-            std::move(headers), std::move(whens), std::move(else_clause));
-
-        node.set_location(
-            OffsetRange<ZOffsetType>(begin_location, end_location));
-
-        return node.as_ptr();
+        return AST::ZLang::ConditionComparison<ZOffsetType>{*op,
+                                                            std::move(operand)};
     }
 }  // namespace Z::Zaban::Langs::ZLang

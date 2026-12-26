@@ -18,8 +18,8 @@ namespace Z::Zaban::AST::Annotations {
         ChainAnnotation(Annotation<OffsetType> from,
                         Annotation<OffsetType> to) :
             _from(std::move(from)), _to(std::move(to)) {
-            this->set_location(OffsetRange<OffsetType>(from->location().begin,
-                                                       to->location().end));
+            this->set_location(OffsetRange<OffsetType>(_from->location().begin,
+                                                       _to->location().end));
         }
 
         AnnotationKind get_annotation_kind() const override {

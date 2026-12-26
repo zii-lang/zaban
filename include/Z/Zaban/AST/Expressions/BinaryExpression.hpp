@@ -45,6 +45,9 @@ namespace Z::Zaban::AST::Expressions {
         Land,
         /// Logical OR operator (`||`).
         Lor,
+
+        /// Coalescing operator (`??`).
+        Coalesce,
     };
 
     /** @brief Represents a binary operation expression.

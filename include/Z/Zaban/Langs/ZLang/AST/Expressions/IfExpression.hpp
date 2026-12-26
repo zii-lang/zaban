@@ -1,33 +1,28 @@
 #pragma once
 
-#include <Z/Zaban/AST/Expression.hpp>
-#include <Z/Zaban/Langs/ZLang/AST/ElseClause.hpp>
 #include <Z/Zaban/Langs/ZLang/AST/Expressions/ConditionalExpression.hpp>
-#include <Z/Zaban/Langs/ZLang/AST/WhenClause.hpp>
+#include <vector>
 
 namespace Z::Zaban::AST::ZLang::Expressions {
+    /** @brief Represents `if ... endif`. */
     template<typename OffsetType = std::size_t>
     class IfExpressionNode : public ConditionalExpressionNode<OffsetType> {
-       private:
        public:
-        IfExpressionNode(AST::Expression<OffsetType> sh_expression,
-                         ElseClause<OffsetType>      else_clause) {
-            this->m_sh_expression = sh_expression;
-            this->m_else          = else_clause;
-        };
+        IfExpressionNode(ShortForm<OffsetType>  short_form,
+                         ElseClause<OffsetType> else_clause) :
+            ConditionalExpressionNode<OffsetType>(std::move(short_form),
+                                                  std::move(else_clause)) {
+        }
+
         IfExpressionNode(HeaderConditions<OffsetType>        headers,
                          std::vector<WhenClause<OffsetType>> whens,
-                         ElseClause<OffsetType>              else_clause) {
-            this->m_headers = std::move(headers);
-            this->m_whens   = std::move(whens);
-            this->m_else    = else_clause;
+                         ElseClause<OffsetType>              else_clause) :
+            ConditionalExpressionNode<OffsetType>(
+                std::move(headers), std::move(whens), std::move(else_clause)) {
         }
-        ConditionalExpressionKind condition_kind() override {
-            return ConditionalExpressionKind::If;
-        };
 
-        AST::Expression<OffsetType> as_ptr() {
-            return std::make_shared<IfExpressionNode<OffsetType>>(*this);
+        ConditionalExpressionKind condition_kind() const override {
+            return ConditionalExpressionKind::If;
         }
     };
 }  // namespace Z::Zaban::AST::ZLang::Expressions

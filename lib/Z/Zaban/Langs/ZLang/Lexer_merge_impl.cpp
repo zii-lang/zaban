@@ -66,6 +66,10 @@ namespace Z::Zaban::Langs::ZLang {
             {{ZLexerTokenKind::Pipe, ZLexerTokenKind::Pipe},
              ZLexerTokenKind::PipePipe},
 
+            // ^=
+            {{ZLexerTokenKind::Caret, ZLexerTokenKind::Equal},
+             ZLexerTokenKind::CaretEqual},
+
             // =>
             {{ZLexerTokenKind::Equal, ZLexerTokenKind::Greater},
              ZLexerTokenKind::EqualBig},
@@ -142,8 +146,8 @@ namespace Z::Zaban::Langs::ZLang {
              ZLexerTokenKind::String},
     };
 
-    static std::optional<ZLexerTokenKind> merge(ZLexerTokenKind lhs,
-                                                ZLexerTokenKind rhs) {
+    std::optional<ZLexerTokenKind> merge_token_kinds(ZLexerTokenKind lhs,
+                                                     ZLexerTokenKind rhs) {
         auto it = merges.find({lhs, rhs});
 
         if (it == merges.end()) {
@@ -184,7 +188,7 @@ namespace Z::Zaban::Langs::ZLang {
                     break;
                 }
 
-                auto merge_kind = merge(token.kind, next.kind);
+                auto merge_kind = merge_token_kinds(token.kind, next.kind);
 
                 if (!merge_kind) {
                     break;
@@ -202,122 +206,7 @@ namespace Z::Zaban::Langs::ZLang {
         lexer.set_tokens(std::move(merged_tokens));
     }
 
-    static void merge_numeric_boundary(ZLexer& lhs, ZLexer& rhs) {
-        auto find_last_real = [](auto& tokens) {
-            for (std::size_t i = tokens.size(); i > 0; --i) {
-                const auto index = i - 1;
-
-                if (tokens[index].kind != ZLexerTokenKind::Eob &&
-                    tokens[index].kind != ZLexerTokenKind::Eof) {
-                    return index;
-                }
-            }
-
-            return tokens.size();
-        };
-
-        auto find_first_real = [](auto& tokens) {
-            for (std::size_t i = 0; i < tokens.size(); ++i) {
-                if (tokens[i].kind != ZLexerTokenKind::Eob &&
-                    tokens[i].kind != ZLexerTokenKind::Eof) {
-                    return i;
-                }
-            }
-
-            return tokens.size();
-        };
-
-        const auto lhs_index = find_last_real(lhs.get_tokens());
-        const auto rhs_index = find_first_real(rhs.get_tokens());
-
-        if (lhs_index == lhs.get_tokens().size() ||
-            rhs_index == rhs.get_tokens().size()) {
-            return;
-        }
-
-        auto& lhs_token = lhs.get_token(lhs_index);
-        auto& rhs_token = rhs.get_token(rhs_index);
-
-        if (lhs_token.kind != ZLexerTokenKind::Numeric ||
-            rhs_token.kind != ZLexerTokenKind::Numeric) {
-            return;
-        }
-
-        if (lhs_token.range.end != rhs_token.range.begin) {
-            return;
-        }
-
-        lhs_token.range.end = rhs_token.range.end;
-
-        rhs.get_tokens().erase(rhs.get_tokens().begin() +
-                               static_cast<std::ptrdiff_t>(rhs_index));
-    }
-
-    static void merge_identifier_boundary(ZLexer& lhs, ZLexer& rhs) {
-        auto find_last_real = [](auto& tokens) {
-            for (std::size_t i = tokens.size(); i > 0; --i) {
-                const auto index = i - 1;
-
-                if (tokens[index].kind != ZLexerTokenKind::Eob &&
-                    tokens[index].kind != ZLexerTokenKind::Eof) {
-                    return index;
-                }
-            }
-
-            return tokens.size();
-        };
-
-        auto find_first_real = [](auto& tokens) {
-            for (std::size_t i = 0; i < tokens.size(); ++i) {
-                if (tokens[i].kind != ZLexerTokenKind::Eob &&
-                    tokens[i].kind != ZLexerTokenKind::Eof) {
-                    return i;
-                }
-            }
-
-            return tokens.size();
-        };
-
-        const auto lhs_index = find_last_real(lhs.get_tokens());
-        const auto rhs_index = find_first_real(rhs.get_tokens());
-
-        if (lhs_index == lhs.get_tokens().size() ||
-            rhs_index == rhs.get_tokens().size()) {
-            return;
-        }
-
-        auto& lhs_token = lhs.get_token(lhs_index);
-        auto& rhs_token = rhs.get_token(rhs_index);
-
-        if (lhs_token.kind != ZLexerTokenKind::Identifier ||
-            rhs_token.kind != ZLexerTokenKind::Identifier) {
-            return;
-        }
-
-        if (lhs_token.range.end != rhs_token.range.begin) {
-            return;
-        }
-
-        const auto lhs_text = token_text(lhs, lhs_token);
-        const auto rhs_text = token_text(rhs, rhs_token);
-
-        const auto combined = lhs_text + rhs_text;
-
-        lhs_token.kind      = classify_identifier(combined);
-        lhs_token.range.end = rhs_token.range.end;
-
-        rhs.get_tokens().erase(rhs.get_tokens().begin() +
-                               static_cast<std::ptrdiff_t>(rhs_index));
-    };
-
     void ZLexer::merge() {
-        merge_double_tokens(*this);
-        this->_flags = unset(this->_flags, ZLexerInvalidationFlag::NeedsMerge);
-    }
-
-    void ZLexer::merge(ZLexer& rhs) {
-        merge_identifier_boundary(*this, rhs);
-        merge_numeric_boundary(*this, rhs);
         merge_double_tokens(*this);
         this->_flags = unset(this->_flags, ZLexerInvalidationFlag::NeedsMerge);
     }

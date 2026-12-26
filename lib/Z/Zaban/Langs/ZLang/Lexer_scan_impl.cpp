@@ -62,6 +62,7 @@ namespace Z::Zaban::Langs::ZLang {
 
         // EOF terminates a line comment successfully.
         lexer.set_state(ZLexerInternalState::Normal);
+        lexer.quote_progress().in_line_comment = true;
 
         return ZLexerSkipResult::EndOfInput;
     }
@@ -72,6 +73,7 @@ namespace Z::Zaban::Langs::ZLang {
         // an unterminated comment is only diagnosed in finalize(). by then the
         // '*/' is no longer reachable from the cursor
         lexer.mark_token_start(start);
+        lexer.quote_progress() = {};
 
         while (true) {
             const auto* p0 = lexer.peek();
@@ -81,6 +83,10 @@ namespace Z::Zaban::Langs::ZLang {
             }
 
             const auto* p1 = lexer.peek(1);
+
+            if (p1 == nullptr) {
+                lexer.quote_progress().after_star = *p0 == '*';
+            }
 
             if (p1 != nullptr && *p0 == '*' && *p1 == '/') {
                 lexer.advance(2);
@@ -200,11 +206,17 @@ namespace Z::Zaban::Langs::ZLang {
             this->diagnostics().scan_count());
 #endif
 
+        // A malformed token is reported and consumed whole, so the scan goes on
+        // and only the final result tells the caller about it.
+        bool malformed = false;
+
         if (this->_state != ZLexerInternalState::Normal) {
             // Resuming a token the previous buffer left open. continue from
             // where it started not from the start of this buffer
             ScanResult fix_result = this->scan_fix(this->_token_start);
-            if (ScanResult::Scanned != fix_result) {
+            if (ScanResult::Error == fix_result) {
+                malformed = true;
+            } else if (ScanResult::Scanned != fix_result) {
                 return fix_result;
             }
         }
@@ -216,7 +228,8 @@ namespace Z::Zaban::Langs::ZLang {
                 case ZLexerSkipResult::Incomplete:
                     return ScanResult::Incomplete;
                 case ZLexerSkipResult::EndOfInput:
-                    return ScanResult::EndOfInput;
+                    return malformed ? ScanResult::Error
+                                     : ScanResult::EndOfInput;
                 case ZLexerSkipResult::NonTrivial:
                     break;
                 default:
@@ -238,6 +251,7 @@ namespace Z::Zaban::Langs::ZLang {
                 } else {
                     this->set_state(ZLexerInternalState::DQString);
                 }
+                this->_quote_progress = {};
                 this->advance();
                 ScanResult fix_result = this->scan_fix(start);
                 if (ScanResult::Scanned != fix_result) {
@@ -254,7 +268,9 @@ namespace Z::Zaban::Langs::ZLang {
                 }
                 this->advance();
                 ScanResult fix_result = this->scan_fix(start);
-                if (ScanResult::Scanned != fix_result) {
+                if (ScanResult::Error == fix_result) {
+                    malformed = true;
+                } else if (ScanResult::Scanned != fix_result) {
                     return fix_result;
                 }
 
@@ -265,7 +281,9 @@ namespace Z::Zaban::Langs::ZLang {
                 this->set_state(ZLexerInternalState::Identifier);
 
                 ScanResult fix_result = this->scan_fix(start);
-                if (ScanResult::Scanned != fix_result) {
+                if (ScanResult::Error == fix_result) {
+                    malformed = true;
+                } else if (ScanResult::Scanned != fix_result) {
                     return fix_result;
                 }
 
@@ -278,7 +296,9 @@ namespace Z::Zaban::Langs::ZLang {
                 this->set_state(ZLexerInternalState::FloatNumber);
 
                 ScanResult fix_result = this->scan_fix(start);
-                if (ScanResult::Scanned != fix_result) {
+                if (ScanResult::Error == fix_result) {
+                    malformed = true;
+                } else if (ScanResult::Scanned != fix_result) {
                     return fix_result;
                 }
 
@@ -359,7 +379,7 @@ namespace Z::Zaban::Langs::ZLang {
             this->advance();
         }
 
-        return ScanResult::Scanned;
+        return malformed ? ScanResult::Error : ScanResult::Scanned;
     }
 
     bool ZLexer::scan() {
@@ -373,7 +393,9 @@ namespace Z::Zaban::Langs::ZLang {
             (res == ScanResult::Scanned || res == ScanResult::EndOfInput) &&
             (this->_state == ZLexerInternalState::Normal);
 
-        if (complete) {
+        // A malformed token does not stop the scan. Once the buffer is consumed
+        // there is nothing left for finalize() to scan again.
+        if (complete || (res == ScanResult::Error && this->eob())) {
             this->_flags =
                 unset(this->_flags, ZLexerInvalidationFlag::NeedsScan);
         }

@@ -1,124 +1,161 @@
+#include <Z/Zaban/AST/Atomics/Identifier.hpp>
 #include <Z/Zaban/AST/Parameter.hpp>
 #include <Z/Zaban/Langs/ZLang/Parser.hpp>
 
 namespace Z::Zaban::Langs::ZLang {
-    AST::Parameter<ZOffsetType> ZParser::parse_untyped_param() const {
-        auto token       = this->m_stream.peek();
-        auto start_token = token;
+    using ParameterNode = AST::ParameterNode<ZOffsetType>;
 
-        if (token == nullptr) {
-            // TODO: we got end of token stream.
-            return nullptr;
+    ZParameter ZParser::parse_param() {
+        const auto begin = this->here().begin;
+
+        if (this->accept(ZTokenKind::DDot)) {
+            auto name = this->parse_identifier_atomic(
+                "Expected a name after '..' in the parameter list.");
+            if (name == nullptr) return nullptr;
+            return this->make<ParameterNode>(begin, std::move(name), true);
         }
 
-        auto identifier = this->parse_identifier_atomic();
-        if (identifier == nullptr) {
-            // TODO: we need identifier and could not do it.
-            return nullptr;
-        }
-
-        token = this->m_stream.peek();
-        if (token == nullptr) {
-            // TODO: we got end of token.
-            return nullptr;
-        }
-
-        if (token->kind == ZTokenKind::Equal) {
-            this->m_stream.advance();  // consume =
-            auto expression = this->parse_expression();
-            if (expression == nullptr) {
-                // we probably got an error before while parsing expression so
-                // don't report again.
-                return nullptr;
-            }
-
-            AST::ParameterNode<ZOffsetType> param(identifier, expression);
-            param.set_location(OffsetRange<ZOffsetType>(
-                start_token->range.begin, expression->location().end));
-            return std::make_shared<AST::ParameterNode<ZOffsetType>>(param);
-        }
-
-        AST::ParameterNode<ZOffsetType> param(identifier, false);
-        param.set_location(identifier->location());
-        return std::make_shared<AST::ParameterNode<ZOffsetType>>(param);
-    }
-
-    AST::Parameter<ZOffsetType> ZParser::parse_param() const {
-        auto token = this->m_stream.peek();
-
-        if (token == nullptr) {
-            // TODO: unexpected end-of-file.
-            return nullptr;
-        }
-
-        if (token->kind == ZTokenKind::Identifier) {
-            AST::Atomic identifier = this->parse_identifier_atomic();
-            if (identifier == nullptr) ZABAN_UNLIKELY {
-                    // TODO: we already have identifier, but didn't parse atomic
-                    // for it.
-                    return nullptr;
-                }
-            AST::Annotation annotation  = nullptr;
-            AST::Expression initializer = nullptr;
-
-            token = this->m_stream.peek();
-            if (!token) {
-                // TODO: report fail, null token. eof.
-                return nullptr;
-            }
-
-            if (token->kind == ZTokenKind::Colon) {
-                this->m_stream.advance();  // consume :
-                // annotation = this->parse_annotation();
-            }
-            token = this->m_stream.peek();
-            if (!token) {
-                // TODO: report fail, null token. eof.
-                return nullptr;
-            }
-            if (token->kind == ZTokenKind::Equal) {
-                this->m_stream.advance();  // consume =
-                initializer = this->parse_expression();
-                if (!initializer) {
-                    // TODO: report error we need initializer after '=' in
-                    // parameter.
-                    return nullptr;
-                }
-            }
-            ZOffsetType start_range = identifier->location().begin;
-            ZOffsetType end_range   = 0;
-            if (!initializer && !annotation) {
-                end_range = identifier->location().end;
-            } else if (!initializer) {
-                end_range = annotation->location().end;
-            } else {
-                end_range = initializer->location().end;
-            }
-
-            AST::ParameterNode<ZOffsetType> param(identifier, annotation,
-                                                  initializer);
-            param.set_location(
-                OffsetRange<ZOffsetType>(start_range, end_range));
-            return std::make_shared<AST::ParameterNode<ZOffsetType>>(param);
-        } else if (token->kind == ZTokenKind::DDot) {
-            this->m_stream.advance();  // consume `..`
-
-            auto identifier = this->parse_identifier_atomic();
-            if (identifier == nullptr) {
-                // TODO: Error missing token expecting identifier for variable
-                // arg argument.
-                return nullptr;
-            }
-
-            AST::ParameterNode<ZOffsetType> param(identifier, true);
-            param.set_location(OffsetRange<ZOffsetType>(
-                token->range.begin, identifier->location().end));
-            return std::make_shared<AST::ParameterNode<ZOffsetType>>(param);
+        ZAtomic name;
+        if (this->accept(ZTokenKind::Self)) {
+            // `self` is a keyword, so its spelling alone tells it apart from
+            // any other name. Whether it is legal here is a static check (R8).
+            name = this->make<AST::Atomics::Identifier<ZOffsetType>>(begin);
         } else {
-            // TODO: Report error Expected 'identifier' or variable argument for
-            // parameter.
-            return nullptr;
+            name = this->parse_identifier_atomic("Expected a parameter name.");
+            if (name == nullptr) return nullptr;
         }
+
+        ZAnnotation annotation;
+        if (this->accept(ZTokenKind::Colon)) {
+            annotation = this->parse_annotation();
+            if (annotation == nullptr) return nullptr;
+        }
+
+        if (this->at(ZTokenKind::Equal)) {
+            return this->fail(
+                ZParserDiagnosticKind::ErrorDefaultParameter,
+                "A parameter cannot have a default value. Functions are "
+                "curried, so f(x) is a partial application.");
+        }
+
+        return this->make<ParameterNode>(begin, std::move(name),
+                                         std::move(annotation));
     }
 
+    std::optional<std::vector<ZParameter>> ZParser::parse_param_list() {
+        if (!this->expect(ZTokenKind::LParen,
+                          "Expected '(' before the parameters.")) {
+            return std::nullopt;
+        }
+
+        std::vector<ZParameter> params;
+        if (!this->parse_list(ZTokenKind::RParen, {true, true},
+                              "Expected ',' or ')' after the parameter.", [&] {
+                                  auto param = this->parse_param();
+                                  if (param == nullptr) return false;
+                                  params.push_back(std::move(param));
+                                  return true;
+                              })) {
+            return std::nullopt;
+        }
+        return params;
+    }
+
+    std::optional<ZParser::FunctionHead> ZParser::parse_function_head(
+        GenericsMode mode) {
+        if (!this->expect(ZTokenKind::Func, "Expected 'func'.")) {
+            return std::nullopt;
+        }
+
+        if (mode == GenericsMode::Forbidden && this->at(ZTokenKind::Lesser)) {
+            this->fail(ZParserDiagnosticKind::ErrorUnexpectedGenerics,
+                       "A trait method cannot have its own type parameters.");
+            return std::nullopt;
+        }
+
+        auto generics = this->parse_optional_generic_params();
+        if (!generics) return std::nullopt;
+
+        auto params = this->parse_param_list();
+        if (!params) return std::nullopt;
+
+        ZAnnotation return_type;
+        if (this->accept(ZTokenKind::Colon)) {
+            return_type = this->parse_annotation();
+            if (return_type == nullptr) return std::nullopt;
+        }
+
+        return FunctionHead{std::move(*generics), std::move(*params),
+                            std::move(return_type)};
+    }
+
+    std::optional<ZGenerics> ZParser::parse_optional_generic_params() {
+        if (!this->at(ZTokenKind::Lesser)) return ZGenerics{};
+        return this->parse_generic_params();
+    }
+
+    std::optional<ZGenerics> ZParser::parse_generic_params() {
+        this->take();  // consume '<'
+
+        ZGenerics  generics;
+        const auto parse_one = [&] {
+            const auto begin = this->here().begin;
+            auto       name =
+                this->parse_identifier_atomic("Expected a type parameter.");
+            if (name == nullptr) return false;
+
+            std::vector<ZAnnotation> bounds;
+            if (this->accept(ZTokenKind::Colon)) {
+                auto list = this->parse_bound_list();
+                if (!list) return false;
+                bounds = std::move(*list);
+            }
+
+            ZAnnotation default_type;
+            if (this->accept(ZTokenKind::Equal)) {
+                default_type = this->parse_annotation();
+                if (default_type == nullptr) return false;
+            }
+
+            generics.push_back(
+                this->make<AST::ZLang::GenericParameterNode<ZOffsetType>>(
+                    begin, std::move(name), std::move(bounds),
+                    std::move(default_type)));
+            return true;
+        };
+
+        if (!this->parse_list(ZTokenKind::Greater, {false, true},
+                              "Expected ',' or '>' after the type parameter.",
+                              parse_one)) {
+            return std::nullopt;
+        }
+        return generics;
+    }
+
+    std::optional<std::vector<ZAnnotation>> ZParser::parse_generic_args() {
+        this->take();  // consume '<'
+
+        std::vector<ZAnnotation> arguments;
+        if (!this->parse_list(ZTokenKind::Greater, {false, true},
+                              "Expected ',' or '>' after the type argument.",
+                              [&] {
+                                  auto argument = this->parse_annotation();
+                                  if (argument == nullptr) return false;
+                                  arguments.push_back(std::move(argument));
+                                  return true;
+                              })) {
+            return std::nullopt;
+        }
+        return arguments;
+    }
+
+    std::optional<std::vector<ZAnnotation>> ZParser::parse_bound_list() {
+        std::vector<ZAnnotation> bounds;
+        do {
+            auto bound = this->parse_annotation();
+            if (bound == nullptr) return std::nullopt;
+            bounds.push_back(std::move(bound));
+        } while (this->accept(ZTokenKind::Plus));
+        return bounds;
+    }
 }  // namespace Z::Zaban::Langs::ZLang

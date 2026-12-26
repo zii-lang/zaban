@@ -5,6 +5,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace Z::Zaban::Tests {
     using namespace Z::Zaban::Langs::ZLang;
@@ -49,9 +50,11 @@ namespace Z::Zaban::Tests {
             "+ - * / % | & = ! ~ ^ () [] {} . .. , : :: ; ++ -- && &> || < <= "
             "<< > >= >> > >= >> += -= *= /= %= &= |= == != >>= <<= -> => := ? "
             "?& ?| ?? ?! !! @ @@ @: true false let type return struct enum if "
-            "endif loop endloop func vari break continue goto label";
+            "endif loop endloop func vari break continue goto label ^= *> null "
+            "when all else and or const trait enforce for self is use pub "
+            "private";
 
-        std::array<ZLexerTokenKind, 78> expected = {
+        std::array<ZLexerTokenKind, 95> expected = {
             ZLexerTokenKind::Plus,
             ZLexerTokenKind::Minus,
             ZLexerTokenKind::Asterisk,
@@ -144,6 +147,24 @@ namespace Z::Zaban::Tests {
             ZLexerTokenKind::Goto,
             ZLexerTokenKind::Label,
 
+            ZLexerTokenKind::CaretEqual,
+            ZLexerTokenKind::AsteriskOp,
+            ZLexerTokenKind::Null,
+            ZLexerTokenKind::When,
+            ZLexerTokenKind::All,
+            ZLexerTokenKind::Else,
+            ZLexerTokenKind::And,
+            ZLexerTokenKind::Or,
+            ZLexerTokenKind::Const,
+            ZLexerTokenKind::Trait,
+            ZLexerTokenKind::Enforce,
+            ZLexerTokenKind::For,
+            ZLexerTokenKind::Self,
+            ZLexerTokenKind::Is,
+            ZLexerTokenKind::Use,
+            ZLexerTokenKind::Pub,
+            ZLexerTokenKind::Private,
+
             ZLexerTokenKind::Eof,
         };
 
@@ -197,14 +218,13 @@ namespace Z::Zaban::Tests {
         EXPECT_EQ(length<std::size_t>(tokens[0].range), source.size());
     }
 
-    INSTANTIATE_TEST_SUITE_P(NumericLiterals, ZLexerNumericTest,
-                             ::testing::Values("0", "1", "42", "123456789",
-                                               "0x0", "0x1", "0xFF", "0x123ABC",
-                                               "0o0", "0o123", "0o777", "0b0",
-                                               "0b1", "0b101010", "0.0", "1.0",
-                                               "1.5", "123.456", ".5", ".123",
-                                               "1e0", "1e10", "1E10", "1.5e10",
-                                               "1.5e-10", "1.5e+10"));
+    INSTANTIATE_TEST_SUITE_P(
+        NumericLiterals, ZLexerNumericTest,
+        ::testing::Values("0", "1", "42", "123456789", "0x0", "0x1", "0xFF",
+                          "0x123ABC", "0o0", "0o123", "0o777", "0b0", "0b1",
+                          "0b101010", "0.0", "1.0", "1.5", "123.456", ".5",
+                          ".123", "1e0", "1e10", "1E10", "1.5e10", "1.5e-10",
+                          "1.5e+10", "0.", "1.", "1.e5", "007"));
 
     class ZLexerInvalidNumericTest
         : public ::testing::TestWithParam<std::string_view> {};
@@ -229,8 +249,8 @@ namespace Z::Zaban::Tests {
     INSTANTIATE_TEST_SUITE_P(InvalidNumericLiterals, ZLexerInvalidNumericTest,
                              ::testing::Values("0x", "0X", "0o", "0O", "0b",
                                                "0B", "1e", "1E", "1e+", "1e-",
-                                               "0.", "1.", "0xG", "0x12G",
-                                               "0b102", "0o89"));
+                                               "0xG", "0x12G", "0b102",
+                                               "0o89"));
 
     /**
      * Expect:
@@ -502,8 +522,9 @@ namespace Z::Zaban::Tests {
     }
 
     TEST(ZLexer, HashBeforeIf) {
+        // The space matters: "#if" and "x" would spell "#ifx".
         std::string_view source1 = "#if";
-        std::string_view source2 = "x";
+        std::string_view source2 = " x";
 
         ZLexer lexer1(source1);
         ZLexer lexer2(source2, lexer1.get_end_offset());
@@ -613,7 +634,7 @@ namespace Z::Zaban::Tests {
         ASSERT_EQ(tokens.size(), 5);
 
         expect_token(source, tokens[0], ZLexerTokenKind::String, "\"ab\"");
-        expect_token(source, tokens[1], ZLexerTokenKind::String, "''");
+        expect_token(source, tokens[1], ZLexerTokenKind::Char, "''");
         expect_token(source, tokens[2], ZLexerTokenKind::String, "\"\"");
 
         // The escaped quote does not end the literal.
@@ -919,7 +940,7 @@ namespace Z::Zaban::Tests {
         const auto tokens = lexer.finalize();
 
         ASSERT_EQ(tokens.size(), 5);
-        expect_token(source, tokens[3], ZLexerTokenKind::String, "'a");
+        expect_token(source, tokens[3], ZLexerTokenKind::Char, "'a");
 
         auto d =
             diagnostic_of(lexer, ZLexerDiagnosticKind::ErrorUnterminatedString);
@@ -1130,5 +1151,196 @@ namespace Z::Zaban::Tests {
         ASSERT_EQ(tokens.size(), 5);
         EXPECT_EQ(tokens[3].kind, ZLexerTokenKind::String);
         EXPECT_EQ(tokens[4].kind, ZLexerTokenKind::Eof);
+    }
+
+    /**
+     * Expect: a number ends at the first character that cannot continue it.
+     * Should: every form is followed directly by punctuation here. Prefixed
+     * numbers used to need whitespace after them and were dropped otherwise.
+     */
+    TEST(ZLexer, NumbersEndAtPunctuation) {
+        std::string_view source = "f(0xFF,0o17,0b101)+1.+.5e-3-2E+4;a[0]";
+
+        ZLexer lexer(source);
+        ASSERT_TRUE(lexer.scan());
+        const auto tokens = lexer.finalize();
+        EXPECT_FALSE(lexer.diagnostics().has_errors());
+
+        std::vector<std::string_view> numbers;
+        for (const auto& t: tokens) {
+            if (t.kind == ZLexerTokenKind::Numeric) {
+                numbers.push_back(
+                    source.substr(t.range.begin, length(t.range)));
+            }
+        }
+        EXPECT_EQ(numbers,
+                  (std::vector<std::string_view>{"0xFF", "0o17", "0b101", "1.",
+                                                 ".5e-3", "2E+4", "0"}));
+    }
+
+    /**
+     * Expect: a malformed number is one bad token, and lexing goes on.
+     */
+    TEST(ZLexer, MalformedNumberDoesNotLoseTheRestOfTheSource) {
+        std::string_view source = "let a = 0b102; let b = 0x; let c = 1e;";
+
+        ZLexer lexer(source);
+        EXPECT_FALSE(lexer.scan());
+        const auto tokens = lexer.finalize();
+
+        EXPECT_EQ(lexer.diagnostics().error_count(), 3);
+        ASSERT_EQ(tokens.size(), 16);
+        expect_token(source, tokens[3], ZLexerTokenKind::Numeric, "0b102");
+        expect_token(source, tokens[8], ZLexerTokenKind::Numeric, "0x");
+        expect_token(source, tokens[13], ZLexerTokenKind::Numeric, "1e");
+    }
+
+    /**
+     * Expect: a char literal holds at most one character.
+     * Should: an escape and a multi-byte character count as one. Whether the
+     * character fits one byte is a static check.
+     */
+    TEST(ZLexer, CharLiteralsHoldOneCharacter) {
+        std::string_view valid = R"('' 'a' '\n' '\'' '\\' 'é' '"')";
+
+        ZLexer lexer(valid);
+        ASSERT_TRUE(lexer.scan());
+        const auto tokens = lexer.finalize();
+        ASSERT_EQ(tokens.size(), 8);
+        for (std::size_t i = 0; i < 7; ++i) {
+            EXPECT_EQ(tokens[i].kind, ZLexerTokenKind::Char);
+        }
+        EXPECT_FALSE(lexer.diagnostics().has_errors());
+
+        std::string_view invalid = "'ab' x";
+        ZLexer           bad(invalid);
+        const auto       bad_tokens = bad.finalize();
+        expect_token(invalid, bad_tokens[0], ZLexerTokenKind::Char, "'ab'");
+        expect_token(invalid, bad_tokens[1], ZLexerTokenKind::Identifier, "x");
+        EXPECT_TRUE(
+            diagnostic_of(bad, ZLexerDiagnosticKind::ErrorInvalidCharLiteral)
+                .has_value());
+    }
+
+    /**
+     * Expect: operators merge in every buffer and across the seam.
+     * Should: only the first buffer's operators used to be merged.
+     */
+    TEST(ZLexer, ConcatMergesOperatorsInEveryBuffer) {
+        std::string_view source1 = "a == b >";
+        std::string_view source2 = ">= c ^= d";
+
+        ZLexer lexer1(source1);
+        ZLexer lexer2(source2, lexer1.get_end_offset());
+        lexer1.scan();
+        lexer2.scan();
+        lexer1 << std::move(lexer2);
+
+        std::vector<ZLexerTokenKind> kinds;
+        for (const auto& t: lexer1.finalize()) kinds.push_back(t.kind);
+        using enum ZLexerTokenKind;
+        EXPECT_EQ(kinds,
+                  (std::vector<ZLexerTokenKind>{
+                      Identifier, EqualEqual, Identifier, GreaterGreaterEqual,
+                      Identifier, CaretEqual, Identifier, Eof}));
+    }
+
+    /**
+     * Expect: a literal split inside an escape, or right after a number's
+     * prefix, is whole again after the concat, without errors.
+     */
+    TEST(ZLexer, ConcatResumesEscapesAndNumberPrefixes) {
+        std::string_view  source1 = "\"a\\";
+        std::string_view  source2 = "\"b\" + 0x";
+        std::string_view  source3 = "ff;";
+        const std::string whole =
+            std::string(source1) + std::string(source2) + std::string(source3);
+
+        ZLexer lexer1(source1);
+        ZLexer lexer2(source2, lexer1.get_end_offset());
+        ZLexer lexer3(source3, lexer2.get_end_offset());
+        lexer1.scan();
+        lexer1 << std::move(lexer2) << std::move(lexer3);
+        const auto tokens = lexer1.finalize();
+
+        EXPECT_FALSE(lexer1.diagnostics().has_errors());
+        ASSERT_EQ(tokens.size(), 5);
+        expect_token(whole, tokens[0], ZLexerTokenKind::String, "\"a\\\"b\"");
+        expect_token(whole, tokens[2], ZLexerTokenKind::Numeric, "0xff");
+    }
+
+    /// Everything a caller sees of a finished lexer, as text.
+    static std::string describe(ZLexer& lexer) {
+        std::string out;
+        for (const auto& t: lexer.finalize()) {
+            out += std::to_string(static_cast<int>(t.kind)) + "@" +
+                   std::to_string(t.range.begin) + "-" +
+                   std::to_string(t.range.end) + "/" + std::to_string(t.flags) +
+                   " ";
+        }
+        std::vector<std::string> errors;
+        for (auto& d: diags(lexer).all()) {
+            errors.push_back(std::to_string(static_cast<int>(d.kind())) + "@" +
+                             std::to_string(d.range().begin) + "-" +
+                             std::to_string(d.range().end));
+        }
+        std::ranges::sort(errors);
+        for (const auto& error: errors) out += "\n" + error;
+        return out;
+    }
+
+    /**
+     * Expect: where a source is cut into buffers never shows in the result.
+     * Should: tokens, ranges, flags and diagnostics match a single scan, for
+     * every cut in two, for equal pieces of every small size, and when the
+     * right side is a concatenation itself.
+     */
+    TEST(ZLexer, ConcatMatchesASingleScanForEveryCut) {
+        const std::string_view sources[] = {
+            "letter = x; let ter if endif endloop1 a1b2 _ self",
+            "0xff 0b102 0o17+1e5 1.5e-3 .5 1. 1..5 a.5 0 007 1else 1e+ 0x;",
+            "a>>=b x?&&y !!z ^= :: @: .. ->*>p &>q <<= /= /",
+            "a // line == \"x\n#if b /* c **/ d /**/ e /*/ f */ g\n  h // end",
+            "\"a\\\"b\\q\" '\\'' 'ab' 'é' \"/*\" '' $ é \"open",
+            "x /* never closed *",
+        };
+
+        for (const auto source: sources) {
+            ZLexerBufferType whole_buffer = source;
+            ZLexer           whole(whole_buffer);
+            const auto       expected = describe(whole);
+
+            const auto piece = [&](std::size_t begin, std::size_t end) {
+                auto   buffer = source.substr(begin, end - begin);
+                ZLexer lexer(buffer, begin);
+                lexer.scan();
+                return lexer;
+            };
+
+            for (std::size_t cut = 0; cut <= source.size(); ++cut) {
+                auto lexer = piece(0, cut);
+                lexer << piece(cut, source.size());
+                EXPECT_EQ(describe(lexer), expected)
+                    << source.substr(0, cut) << " | " << source.substr(cut);
+
+                const auto middle = (cut + source.size()) / 2;
+                auto       left   = piece(0, cut);
+                auto       right  = piece(cut, middle);
+                right << piece(middle, source.size());
+                left << right;
+                EXPECT_EQ(describe(left), expected)
+                    << source.substr(0, cut) << " | ("
+                    << source.substr(cut, middle - cut) << " | "
+                    << source.substr(middle) << ")";
+            }
+
+            for (std::size_t size = 1; size <= 5; ++size) {
+                auto lexer = piece(0, size);
+                for (auto at = size; at < source.size(); at += size) {
+                    lexer << piece(at, std::min(at + size, source.size()));
+                }
+                EXPECT_EQ(describe(lexer), expected) << "pieces of " << size;
+            }
+        }
     }
 }  // namespace Z::Zaban::Tests

@@ -5,13 +5,17 @@
 #include <Z/Zaban/AST/Expression.hpp>
 #include <Z/Zaban/AST/Node.hpp>              // Node
 #include <Z/Zaban/Langs/ZLang/AST/Node.hpp>  // ZLang::Node
+#include <Z/Zaban/Langs/ZLang/AST/Pattern.hpp>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Z::Zaban::AST::ZLang {
     enum class FunctionConditionKind {
+        /// `[] f` passes every header.
         PassAll,
-        Indexed,
+        /// `[a, b] f` passes exactly the listed expressions.
+        Exact,
     };
 
     enum class ConditionKind {
@@ -20,6 +24,7 @@ namespace Z::Zaban::AST::ZLang {
         Group,
         Binary,
         Function,
+        Pattern,
     };
 
     template<typename OffsetType>
@@ -34,13 +39,7 @@ namespace Z::Zaban::AST::ZLang {
         NodeKind z_node_kind() const override {
             return NodeKind::Condition;
         }
-        virtual ConditionKind get_condition_kind() const {
-            return ConditionKind::Binary;
-        };
-
-        virtual Condition<OffsetType> as_ptr() const {
-            return std::make_shared<ConditionNode<OffsetType>>(*this);
-        }
+        virtual ConditionKind get_condition_kind() const = 0;
     };
 
     template<typename OffsetType = std::size_t>
@@ -53,21 +52,50 @@ namespace Z::Zaban::AST::ZLang {
         ConditionKind get_condition_kind() const override {
             return ConditionKind::Group;
         }
+
+        Condition<OffsetType> get_inner() const {
+            return this->m_inner;
+        }
     };
 
+    /** @brief The right side of a comparison: `== 24`. */
+    template<typename OffsetType = std::size_t>
+    struct ConditionComparison {
+        BooleanOperator             op;
+        AST::Expression<OffsetType> operand;
+    };
+
+    /** @brief Calls a function with headers or explicit arguments.
+     *
+     * `[] add == 24` also compares the result of the call.
+     */
     template<typename OffsetType = std::size_t>
     class FunctionConditionNode : public ConditionNode<OffsetType> {
+       private:
+        AST::Atomic<OffsetType>                        m_id;
+        std::optional<ConditionComparison<OffsetType>> m_comparison;
+
        protected:
-        AST::Atomic<OffsetType> m_id;
+        FunctionConditionNode(
+            AST::Atomic<OffsetType>                        callee,
+            std::optional<ConditionComparison<OffsetType>> comparison) :
+            m_id(std::move(callee)), m_comparison(std::move(comparison)) {
+        }
 
        public:
         ConditionKind get_condition_kind() const override {
             return ConditionKind::Function;
         }
 
-        virtual FunctionConditionKind get_function_condition_kind() = 0;
-        AST::Atomic<OffsetType>       get_id() {
+        virtual FunctionConditionKind get_function_condition_kind() const = 0;
+
+        AST::Atomic<OffsetType> get_id() const {
             return this->m_id;
+        }
+
+        const std::optional<ConditionComparison<OffsetType>>& get_comparison()
+            const {
+            return this->m_comparison;
         }
     };
 
@@ -78,43 +106,83 @@ namespace Z::Zaban::AST::ZLang {
     template<typename OffsetType = std::size_t>
     class PassAllConditionNode : public FunctionConditionNode<OffsetType> {
        public:
-        PassAllConditionNode(Atomic<OffsetType> callee) {
-            this->m_id = callee;
-        };
-        FunctionConditionKind get_function_condition_kind() override {
+        explicit PassAllConditionNode(
+            Atomic<OffsetType>                             callee,
+            std::optional<ConditionComparison<OffsetType>> comparison = {}) :
+            FunctionConditionNode<OffsetType>(std::move(callee),
+                                              std::move(comparison)) {
+        }
+        FunctionConditionKind get_function_condition_kind() const override {
             return FunctionConditionKind::PassAll;
         }
     };
 
     template<typename OffsetType = std::size_t>
-    class IndexedConditionNode : public FunctionConditionNode<OffsetType> {
+    class ExactConditionNode : public FunctionConditionNode<OffsetType> {
        private:
-        std::vector<AST::Expression<OffsetType>> m_indices;
+        std::vector<AST::Expression<OffsetType>> m_arguments;
 
        public:
-        IndexedConditionNode(Atomic<OffsetType>                       callee,
-                             std::vector<AST::Expression<OffsetType>> indices) :
-            m_indices(std::move(indices)) {
-            this->m_id = callee;
-        };
-        FunctionConditionKind get_function_condition_kind() override {
-            return FunctionConditionKind::Indexed;
+        ExactConditionNode(
+            Atomic<OffsetType>                             callee,
+            std::vector<AST::Expression<OffsetType>>       arguments,
+            std::optional<ConditionComparison<OffsetType>> comparison = {}) :
+            FunctionConditionNode<OffsetType>(std::move(callee),
+                                              std::move(comparison)),
+            m_arguments(std::move(arguments)) {
+        }
+        FunctionConditionKind get_function_condition_kind() const override {
+            return FunctionConditionKind::Exact;
+        }
+
+        const std::vector<AST::Expression<OffsetType>>& get_arguments() const {
+            return this->m_arguments;
         }
     };
 
     template<typename OffsetType = std::size_t>
     class HalfCondition : public ConditionNode<OffsetType> {
        private:
-        BooleanOperator             m_operator;
-        AST::Expression<OffsetType> m_comparie;
+        ConditionComparison<OffsetType> m_comparison;
 
        public:
-        explicit HalfCondition(BooleanOperator             op,
-                               AST::Expression<OffsetType> expr) :
-            m_operator(op), m_comparie(expr) {};
+        explicit HalfCondition(ConditionComparison<OffsetType> comparison) :
+            m_comparison(std::move(comparison)) {};
 
         ConditionKind get_condition_kind() const override {
             return ConditionKind::Half;
+        }
+
+        const ConditionComparison<OffsetType>& get_comparison() const {
+            return this->m_comparison;
+        }
+    };
+
+    /** @brief Matches a value against a pattern: `is Some(x)`. */
+    template<typename OffsetType = std::size_t>
+    class PatternConditionNode : public ConditionNode<OffsetType> {
+       private:
+        AST::Expression<OffsetType> m_subject;
+        Pattern<OffsetType>         m_pattern;
+
+       public:
+        PatternConditionNode(AST::Expression<OffsetType> subject,
+                             Pattern<OffsetType>         pattern) :
+            m_subject(std::move(subject)), m_pattern(std::move(pattern)) {
+        }
+
+        ConditionKind get_condition_kind() const override {
+            return ConditionKind::Pattern;
+        }
+
+        /** @brief Returns the matched value. nullptr means the next unused
+         * header, which this condition then consumes. */
+        AST::Expression<OffsetType> get_subject() const {
+            return this->m_subject;
+        }
+
+        Pattern<OffsetType> get_pattern() const {
+            return this->m_pattern;
         }
     };
 
@@ -135,6 +203,10 @@ namespace Z::Zaban::AST::ZLang {
         ConditionKind get_condition_kind() const override {
             return ConditionKind::Expression;
         }
+
+        Expression<OffsetType> get_expression() const {
+            return this->m_expression;
+        }
     };
 
     template<typename OffsetType = std::size_t>
@@ -151,6 +223,18 @@ namespace Z::Zaban::AST::ZLang {
             m_lhs(lhs), m_op(op), m_rhs(rhs) {};
         ConditionKind get_condition_kind() const override {
             return ConditionKind::Binary;
+        }
+
+        Condition<OffsetType> get_lhs() const {
+            return this->m_lhs;
+        }
+
+        ConditionCombinatorOperator get_operator() const {
+            return this->m_op;
+        }
+
+        Condition<OffsetType> get_rhs() const {
+            return this->m_rhs;
         }
     };
 }  // namespace Z::Zaban::AST::ZLang
