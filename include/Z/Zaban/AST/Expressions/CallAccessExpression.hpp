@@ -42,17 +42,19 @@ namespace Z::Zaban::AST::Expressions {
         }
 
         /** @brief Returns the argument at the specified position. */
-        Expression<OffsetType> get_arg_at(std::size_t pos) {
+        Expression<OffsetType> get_arg_at(std::size_t pos) const {
             return this->_args[pos];
         }
 
         /** @brief Returns an iterator to the first argument. */
-        typename std::vector<Expression<OffsetType>>::iterator arg_begin() {
+        typename std::vector<Expression<OffsetType>>::const_iterator arg_begin()
+            const {
             return this->_args.begin();
         }
 
         /** @brief Returns an iterator past the last argument. */
-        typename std::vector<Expression<OffsetType>>::iterator arg_end() {
+        typename std::vector<Expression<OffsetType>>::const_iterator arg_end()
+            const {
             return this->_args.end();
         }
 

@@ -29,17 +29,19 @@ namespace Z::Zaban::AST::Statements {
         }
 
         /** @brief Returns an iterator to the first statement in the block. */
-        typename std::vector<Statement<OffsetType>>::iterator stmt_begin() {
+        typename std::vector<Statement<OffsetType>>::const_iterator stmt_begin()
+            const {
             return this->_statements.begin();
         }
 
         /** @brief Returns an iterator past the last statement in the block. */
-        typename std::vector<Statement<OffsetType>>::iterator stmt_end() {
+        typename std::vector<Statement<OffsetType>>::const_iterator stmt_end()
+            const {
             return this->_statements.end();
         }
 
         /** @brief Returns the statement at the specified index. */
-        Statement<OffsetType> get_statement(std::size_t pos) {
+        Statement<OffsetType> get_statement(std::size_t pos) const {
             return this->_statements[pos];
         }
 

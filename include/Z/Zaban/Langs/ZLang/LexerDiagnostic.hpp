@@ -67,11 +67,11 @@ namespace Z::Zaban::Langs::ZLang {
             Lex::LexerDiagnostic<>(range, severity), _kind(kind),
             _reason(reason) {};
 
-        ZLexerDiagnosticKind kind() {
+        ZLexerDiagnosticKind kind() const {
             return this->_kind;
         }
 
-        std::string_view reason() {
+        std::string_view reason() const {
             return this->_reason;
         }
     };
@@ -79,7 +79,7 @@ namespace Z::Zaban::Langs::ZLang {
     class ZLexerDiagnosticContext
         : public Lex::LexerDiagnosticContext<ZLexerDiagnostic> {
        public:
-        std::vector<ZLexerDiagnostic> all() {
+        const std::vector<ZLexerDiagnostic>& all() const {
             return this->_diag_vector;
         }
 
