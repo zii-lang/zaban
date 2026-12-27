@@ -58,28 +58,29 @@ namespace Z::Zaban::AST {
         }
 
         /** @brief Returns the parameter at the specified position. */
-        Parameter<OffsetType> get_arg_at(std::size_t pos) {
+        Parameter<OffsetType> get_arg_at(std::size_t pos) const {
             return this->_params[pos];
         }
 
         /** @brief Returns an iterator to the first parameter. */
-        typename std::vector<Parameter<OffsetType>>::const_iterator
-        arg_begin() {
+        typename std::vector<Parameter<OffsetType>>::const_iterator arg_begin()
+            const {
             return this->_params.begin();
         }
 
         /** @brief Returns an iterator past the last parameter. */
-        typename std::vector<Parameter<OffsetType>>::const_iterator arg_end() {
+        typename std::vector<Parameter<OffsetType>>::const_iterator arg_end()
+            const {
             return this->_params.end();
         }
 
         /** @brief Returns the function return type annotation, if available. */
-        Annotation<OffsetType> get_return_type() {
+        Annotation<OffsetType> get_return_type() const {
             return this->_return_type;
         }
 
         /** @brief Returns the function body, if available. */
-        Statement<OffsetType> get_body() {
+        Statement<OffsetType> get_body() const {
             return this->_body;
         }
 

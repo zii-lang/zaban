@@ -78,7 +78,7 @@ namespace Z::Zaban::AST::Atomics {
         }
 
         /** @brief Returns the underlying literal value. */
-        LiteralValue<OffsetType> get_value() {
+        LiteralValue<OffsetType> get_value() const {
             return this->value;
         }
 
@@ -88,12 +88,12 @@ namespace Z::Zaban::AST::Atomics {
 
         /** @brief Returns the stored value as the requested type. */
         template<typename T>
-        T get() {
+        T get() const {
             return std::get<T>(this->value);
         }
 
         /** @brief Returns the boolean value if this is a boolean literal. */
-        bool get_bool() {
+        bool get_bool() const {
             if (this->kind == LiteralKind::Boolean) {
                 return std::get<bool>(this->value);
             }
@@ -101,7 +101,7 @@ namespace Z::Zaban::AST::Atomics {
         }
 
         /** @brief Returns the fields of a structure literal. */
-        std::vector<Parameter<OffsetType>> get_struct() {
+        std::vector<Parameter<OffsetType>> get_struct() const {
             return std::get<std::vector<Parameter<OffsetType>>>(this->value);
         }
 

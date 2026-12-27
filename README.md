@@ -75,61 +75,49 @@ FetchContent_MakeAvailable(zaban)
 target_link_libraries(my_tool PRIVATE zaban::static)
 ```
 
-Source text goes through the lexer, the preprocessor and the parser:
+`parse_file` runs the lexer, the preprocessor and the parser on one file. The
+text comes from Zirsakht's source manager, which loads files or takes a string:
 
 ```cpp
-#include <Z/Zaban/Langs/ZLang/Lexer.hpp>
-#include <Z/Zaban/Langs/ZLang/Parser.hpp>
-#include <Z/Zaban/Langs/ZLang/Preprocessor.hpp>
+#include <Z/Zaban/Langs/ZLang/ParsedFile.hpp>
+#include <Z/Zirsakht/Source/SourceManager.hpp>
 #include <iostream>
-#include <string_view>
-#include <utility>
 
 using namespace Z::Zaban::Langs::ZLang;
 
 int main() {
-    std::string_view source = R"(
+    Z::Zirsakht::Source::SourceManager sources;
+    const auto id = sources.add_memory("example.z", R"(
         #if os == "linux"
         let sep = '/';
         #else
         let sep = '\\';
         #end
         let add = func(a: i32, b: i32) : i32 { return a + b; };
-    )";
-
-    ZLexer lexer(source);
-    lexer.scan();
-    auto tokens = lexer.finalize();
-    if (lexer.diagnostics().has_errors()) {
-        std::cerr << "the source has malformed tokens\n";
-        return 1;
-    }
+    )");
 
     // The values that `#if` conditions can test.
     MapConfigSource config({{"os", "linux"}});
-    ZPreprocessor   preprocessor(source);
-    preprocessor.set_config_source(config);
-    tokens = preprocessor.process(std::move(tokens));
-    if (preprocessor.has_errors()) {
-        std::cerr << "the source has a bad directive\n";
-        return 1;
+
+    const auto file =
+        parse_file(id, *sources.get_contents(id), FileKind::Source, config);
+    for (const auto& diagnostic: file.diagnostics) {
+        const auto position = file.text->position(diagnostic.range.begin);
+        std::cerr << position->line << ':' << position->column << ": "
+                  << diagnostic.message << '\n';
     }
 
-    ZParser    parser{ZTokenStream(std::move(tokens))};
-    const auto module = parser.parse();
-    for (const auto& error: parser.diagnostics().all()) {
-        std::cerr << "error at offset " << error.range().begin << ": "
-                  << error.reason() << '\n';
-    }
-
-    std::cout << module.size() << " statements\n";  // 2 statements
+    std::cout << file.module.size() << " statements\n";  // 2 statements
 }
 ```
 
+The nodes do not store names or the spelling of literals. `file.text_of(node)`
+returns the source text of a node.
+
 After a syntax error, the parser skips to the next statement and carries on, so
 one run can report several errors. The module then holds only the statements
-that parsed. For a `.zi` signature file, call `parse_signature()` instead of
-`parse()`.
+that parsed. For a `.zi` signature file, pass
+`FileKind::Signature`.
 
 ## Layout
 
